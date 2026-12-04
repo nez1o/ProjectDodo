@@ -154,6 +154,24 @@ RecompResult recompile(const RecompOptions& opt) {
     auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
     const std::string& name = opt.name;
     Module m = load_nso(opt.nso, name);
+    if (!opt.patches.empty()) {
+        size_t changed = 0, left = 0;
+        for (const auto& [off, bytes] : opt.patches) {
+            if (off + bytes.size() > m.image.size()) {
+                left++;
+                continue;
+            }
+            for (size_t k = 0; k < bytes.size(); k++)
+                if (m.image[off + k] != bytes[k]) m.image[off + k] = bytes[k], changed++;
+        }
+        log("  ExeFS mods: " + std::to_string(opt.patches.size()) + " patches, " + std::to_string(changed) +
+            " bytes changed" + (left ? ", " + std::to_string(left) + " past the module's end left out" : ""));
+    }
+    m.dyn = opt.dynamic;
+    m.extra_entries = opt.entries;
+    if (!m.dyn.empty() || !m.extra_entries.empty())
+        log("  code mods: " + std::to_string(m.dyn.size()) + " dynamic sites, " + std::to_string(m.extra_entries.size()) +
+            " functions from the journal");
     Analysis an;
     analyze(m, an, log, {}, opt.jobs);
     {
@@ -198,6 +216,10 @@ RecompResult recompile(const RecompOptions& opt) {
         }
         for (auto& [a, m2] : own2) clobbers[a] |= m2;
     }
+    // a function with dynamic sites may run whatever a mod writes there: its callers keep nothing across a call to it
+    if (!m.dyn.empty())
+        for (const Function& f : an.functions)
+            if (auto it = m.dyn.lower_bound(f.start); it != m.dyn.end() && it->first < f.end) clobbers[f.start] = KEPT;
     log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {

@@ -771,7 +771,10 @@ int build(const Options& o, std::string& error) {
     };
     std::vector<Src> srcs;
     std::vector<std::string> modules;
-    for (const char* m : {"main", "sdk", "subsdk0"}) {
+    // the game's modules, and the plugin modules of ExeFS mods (prepare/exefs_mods.h: subsdk1..subsdk9)
+    const std::vector<std::string> names = {"main", "sdk", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4",
+                                            "subsdk5", "subsdk6", "subsdk7", "subsdk8", "subsdk9"};
+    for (const std::string& m : names) {
         if (!fs::exists(gen / m / "funcs.h", ec)) continue;
         modules.push_back(m);
         if (!hot_id.empty()) {

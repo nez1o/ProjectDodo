@@ -10,7 +10,9 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rc {
@@ -25,6 +27,12 @@ struct RecompOptions {
     std::string hooks;      // file of instruction addresses that call nx_hook first ("" none)
     std::string hooks_text; // or the same list as text
     std::string variant;    // a .pchtxt patch: a second body per changed function ("" none)
+    // ExeFS mods' patches (prepare/exefs_mods.h): (image offset, bytes) written into the module before it is
+    // analysed, so the code is recompiled as the mods change it
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> patches;
+    // Code mods' journal (prepare/mod_journal.h): words written at run time (offset -> the words), and functions
+    std::map<uint64_t, std::vector<uint32_t>> dynamic;
+    std::vector<uint64_t> entries;
     std::vector<uint64_t> only;  // debug: only these functions
     std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string&)> log;                  // the lines `python -m recomp` prints

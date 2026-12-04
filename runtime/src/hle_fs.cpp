@@ -351,6 +351,13 @@ void MountDeviceSaveData(CPU& c) {  // Result (const char* name)
     c.x[0] = kOk;
 }
 
+// The SD card, as an emulator gives it: the game folder's sdmc/ (code mods keep their settings and logs there)
+void MountSdCard(CPU& c) {  // Result (const char* name)
+    std::lock_guard lk(g_fs);
+    mount(cstr(c.x[0]), data_root() / "sdmc");
+    c.x[0] = kOk;
+}
+
 void GetDeviceSaveDataSize(CPU& c) {  // Result (int64_t* size, int64_t* journal size)
     int64_t size = 0x40000000, journal = 0x40000000;
     if (FILE* f = plat::fopen_utf8(utf8(data_root() / "user" / "device_save.size"), "rb")) {
@@ -909,6 +916,8 @@ void DeleteDirectoryRecursively(CPU& c) {
 
 NX_HLE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", QueryMountRomCacheSize);
 NX_HLE("_ZN2nn2fs19MountDeviceSaveDataEPKc", MountDeviceSaveData);
+NX_HLE("_ZN2nn2fs11MountSdCardEPKc", MountSdCard);
+NX_HLE("_ZN2nn2fs19MountSdCardForDebugEPKc", MountSdCard);
 NX_HLE("_ZN2nn2fs21GetDeviceSaveDataSizeEPlS1_", GetDeviceSaveDataSize);
 NX_HLE("_ZN2nn2fs20ExtendDeviceSaveDataEll", ExtendDeviceSaveData);
 NX_HLE("_ZN2nn2fs22GetSaveDataRestoreFlagEPbPKc", GetSaveDataRestoreFlag);

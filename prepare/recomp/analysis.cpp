@@ -429,6 +429,14 @@ void fixpoint(Analysis& an, std::set<uint64_t>& entries, const Fdes& fdes, const
         for (const Function& f : an.functions) {
             if (an.plt.count(f.start)) continue;
             for (uint64_t a = f.start; a < f.end; a += 4) {
+                if (auto d = an.dyn_insns.find(a); d != an.dyn_insns.end())
+                    for (const auto& [vmn, vop] : d->second) {
+                        if (!((BRANCH_OUT.count(vmn) && vmn != "bl") || cond_b(vmn))) continue;
+                        auto all = imms(vop);
+                        if (all.empty()) continue;
+                        uint64_t t = uint64_t(imm_of(all.back()));
+                        if (!(f.start <= t && t < f.end) && insns.contains(t) && !entries.count(t)) fresh.insert(t);
+                    }
                 const std::string* mnp = insns.mnemonic(a);
                 if (!mnp) continue;
                 const std::string& mn = *mnp;
@@ -537,6 +545,22 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     an.insns.done();
     const Insns& insns = an.insns;
     uint64_t text_end = t0 + tn;
+    // the dynamic sites' other words (Module::dyn)
+    if (!m.dyn.empty()) {
+        Disasm dcs(false, true);
+        for (const auto& [a, ws] : m.dyn) {
+            if (!m.in_text(a)) continue;
+            const uint32_t own = m.u32(a);
+            for (uint32_t w : ws) {
+                if (w == own) continue;
+                uint8_t b[4];
+                std::memcpy(b, &w, 4);
+                dcs.lite(b, 4, a, [&](uint64_t, const char* mn, const char* op) {
+                    if (std::strcmp(mn, ".byte") != 0) an.dyn_insns[a].push_back({mn, op});
+                });
+            }
+        }
+    }
 
     // nso.plt_imports: GOT slot -> imported symbol name (JUMP_SLOT, GLOB_DAT, ABS64); the last relocation wins
     for (const Reloc& r : m.relocs)
@@ -591,6 +615,28 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
         }
     });
     if (insns.contains(t0)) entries.insert(t0);
+    for (uint64_t a : m.extra_entries)
+        if (insns.contains(a)) entries.insert(a);
+    // Dynamic sites: what their other words call, and where code that branches away from them comes back (the word
+    // after a run of sites with a branch: a hook's trampoline returns there)
+    for (const auto& [a, vs] : an.dyn_insns)
+        for (const auto& [mn, op] : vs)
+            if (mn == "bl")
+                if (auto t = first_imm(op); t && insns.contains(uint64_t(*t))) entries.insert(uint64_t(*t));
+    for (auto it = m.dyn.begin(); it != m.dyn.end();) {
+        uint64_t end = it->first;
+        bool away = false;
+        for (; it != m.dyn.end() && it->first == end; ++it, end += 4)
+            if (auto d = an.dyn_insns.find(it->first); d != an.dyn_insns.end())
+                for (const auto& [mn, op] : d->second)
+                    if (mn == "b" || mn == "br") away = true;
+        if (away && insns.contains(end)) entries.insert(end);
+    }
+    // A run of sites in fresh code (zeros in the image: a mod's own space for trampolines, as exlaunch's hook pool)
+    // starts a function: what calls it has the address only at run time
+    for (auto it = m.dyn.begin(); it != m.dyn.end(); ++it)
+        if (!m.dyn.count(it->first - 4) && m.in_text(it->first) && m.u32(it->first) == 0 && insns.contains(it->first))
+            entries.insert(it->first);
     std::map<uint64_t, uint64_t> fde_bounds;
     for (auto& f : fdes) fde_bounds[f.start] = f.start + f.size;  // a later FDE of the same start wins, as a dict does
     std::set<uint64_t> grown(patched.begin(), patched.end());

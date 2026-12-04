@@ -48,6 +48,7 @@ uint64_t get_info(uint32_t type, uint32_t handle, uint64_t sub, uint32_t& rc) {
         case 27: return 0;  // IoRegionHint
         case 28: return 0;  // AliasRegionExtraSize (firmware 18+; nn::os VammManager asks on SDK 20): none
         case 0xF0000002: return 0;  // ThreadTickCount
+        case 65001: return 0xFFFF8001;  // MesosphereCurrentProcess: the pseudo handle (code mods: exlaunch)
         default:
             log("svcGetInfo: unknown type %u sub %llu", type, (unsigned long long)sub);
             rc = 0xF001;

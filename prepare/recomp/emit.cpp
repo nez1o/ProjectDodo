@@ -183,7 +183,7 @@ std::string Emitter::function(const Function& f) {
     setjmp_sites.clear();
     std::vector<std::pair<uint64_t, std::string>> body;
     std::vector<uint8_t> code(m.image.begin() + long(f.start), m.image.begin() + long(f.end));
-    bool last_term = false;
+    bool last_term = false, has_dyn = false;
     Insn i;
     for (uint64_t a = f.start; a < f.end; a += 4) {
         if (!cs.one(code.data() + (a - f.start), a, i)) {
@@ -202,6 +202,34 @@ std::string Emitter::function(const Function& f) {
             std::string txt = replace_all(i.mnemonic + " " + i.op_str, "\"", "'");
             stmt = cat("nx::unimpl(c, ", B, " + ", hxu(a), "ull, \"", txt, "\"); // ", e.what);
         }
+        // A dynamic site (Module::dyn): the word there decides what runs, each word a code mod writes compiled in
+        bool dyn_here = false;
+        if (auto dv = m.dyn.find(a); dv != m.dyn.end()) {
+            const uint32_t own = m.u32(a);
+            std::string alt;
+            for (uint32_t w : dv->second) {
+                if (w == own || contains(alt, hx010(w) + "u)")) continue;
+                uint8_t b[4];
+                std::memcpy(b, &w, 4);
+                Insn iv;
+                std::string sv;
+                if (!cs.one(b, a, iv)) {
+                    sv = cat("nx::unimpl(c, ", B, " + ", hxu(a), "ull, \"undecodable ", hx010(w), "\");");
+                } else {
+                    try {
+                        sv = insn(f, iv);
+                    } catch (const Unhandled& e) {
+                        sv = cat("nx::unimpl(c, ", B, " + ", hxu(a), "ull, \"", replace_all(iv.mnemonic + " " + iv.op_str, "\"", "'"),
+                                 "\");");
+                    }
+                }
+                alt += cat("if (dw_ == ", hx010(w), "u) { ", sv, " } else ");
+            }
+            if (!alt.empty()) {
+                stmt = cat("{ const uint32_t dw_ = nx::ld<uint32_t>(", B, " + ", hxu(a), "ull); ", alt, "{ ", stmt, " } }");
+                dyn_here = has_dyn = true;
+            }
+        }
         if (hooks.count(a)) stmt = cat("nx_hook(c, ", B, " + ", hxu(a), "ull); ", stmt);
         if (trace_sp.count(f.start)) {
             std::string first = i.op_str.substr(0, i.op_str.find(','));
@@ -210,7 +238,7 @@ std::string Emitter::function(const Function& f) {
         }
         body.push_back({a, cat(stmt, " // ", i.mnemonic, " ", i.op_str)});
         const std::string& mn = i.mnemonic;
-        last_term = mn == "b" || mn == "br" || mn == "ret" || mn == "udf" || mn == "brk" || ends_with(stmt, "return; }");
+        last_term = !dyn_here && (mn == "b" || mn == "br" || mn == "ret" || mn == "udf" || mn == "brk" || ends_with(stmt, "return; }"));
     }
     std::vector<std::string> out = {cat("void ", fn(f.start), "(nx::CPU& NX_RESTRICT c) {")};
     for (uint64_t h : hooks)
@@ -244,7 +272,8 @@ std::string Emitter::function(const Function& f) {
         out.push_back("    } }");
     }
     out.push_back("}");
-    out = regcache_apply(std::move(out), 0, clobbers);
+    // a function with dynamic sites keeps the guest's registers in c: what runs there is chosen as it runs
+    if (!has_dyn) out = regcache_apply(std::move(out), 0, clobbers);
     if (!called.empty()) {
         std::vector<std::string> decls;
         for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");

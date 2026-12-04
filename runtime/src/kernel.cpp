@@ -19,6 +19,7 @@
 #include <nx/guest.h>
 
 #include "kernel_state.h"
+#include "mod_code.h"
 #include "platform.h"
 #include "types/svc.h"
 
@@ -726,6 +727,20 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
             c.x[2] = handle_add(r);
             break;
         }
+        case 0x73:  // SetProcessMemoryPermission(process, addr, size, perm): module memory stays read-write
+            break;
+        case 0x74:  // MapProcessMemory(dst, process, src, size): another view of code (code mods, mod_code.h)
+            rc = mod_code::map_process_memory(c.x[0], c.x[2], c.x[3]);
+            break;
+        case 0x75:  // UnmapProcessMemory(dst, process, src, size)
+            rc = mod_code::unmap_process_memory(c.x[0], c.x[2], c.x[3]);
+            break;
+        case 0x77:  // MapProcessCodeMemory(process, dst, src, size)
+            rc = mod_code::map_process_memory(c.x[1], c.x[2], c.x[3]);
+            break;
+        case 0x78:  // UnmapProcessCodeMemory(process, dst, src, size)
+            rc = mod_code::unmap_process_memory(c.x[1], c.x[2], c.x[3]);
+            break;
         case 0x51:  // MapTransferMemory(handle, addr, size, perm)
             rc = map_transfer_memory(uint32_t(c.x[0]), c.x[1], c.x[2]);
             break;

@@ -39,6 +39,12 @@ struct Module {
     std::map<int64_t, uint64_t> dynamic;
     std::vector<uint64_t> init_array, fini_array;
     uint64_t eh_frame_hdr[2] = {};
+    // Dynamic sites: words code mods write at run time (prepare's code journal, .import/mod_code.tsv), by address.
+    // The recompiled code reads the word there when it runs and does what that word does; the image's own word, or
+    // one not listed, does what the image's word does.
+    std::map<uint64_t, std::vector<uint32_t>> dyn;
+    // Functions known only at run time (prepare's code journal): where calls reached code no function had
+    std::vector<uint64_t> extra_entries;
     uint32_t u32(uint64_t a) const;
     uint64_t u64(uint64_t a) const;
     bool in_text(uint64_t a) const { return a >= text[0] && a < text[0] + text[1]; }
@@ -123,6 +129,8 @@ struct Analysis {
     std::vector<uint64_t> unresolved_br;
     // br -> what is not known of its jump table, for the report; it may go elsewhere than its targets
     std::map<uint64_t, std::string> jump_notes;
+    // The dynamic sites' other instructions (mnemonic, operands), as the analysis follows their branches
+    std::map<uint64_t, std::vector<std::pair<std::string, std::string>>> dyn_insns;
 
     // The addresses f's br at a is known to go to, sorted: its table's, and its window's that f holds
     std::vector<uint64_t> br_targets(const Function& f, uint64_t a) const;

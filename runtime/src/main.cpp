@@ -13,6 +13,7 @@
 #include <nx/runtime.h>
 
 #include "kernel.h"
+#include "mod_code.h"
 #include "platform.h"
 #include "save_lock.h"
 #include "save_storage.h"
@@ -131,6 +132,38 @@ static bool tdata_range(const ModuleInfo& m, uint64_t& start, uint64_t& end) {
     return start <= end && end - start <= 0x1000 && start >= m.base && end <= m.base + 0x10000000;
 }
 
+// Whether DT_INIT is the SDK's (it keeps __nnmusl_init_dso's result where init_status_addr finds it): a plugin module
+// of a code mod (exlaunch: exl_module_init) has its own, which runs the module's constructors itself.
+static bool sdk_style_init(const ModuleInfo& m) {
+    uint64_t page[32] = {};
+    const uint64_t init = dt_init(m);
+    for (uint64_t pc = init; pc < init + 0x40; pc += 4) {
+        uint32_t w = ld<uint32_t>(pc);
+        if ((w & 0x9F000000) == 0x90000000) {
+            int64_t imm = int64_t(((w >> 5) & 0x7FFFF) << 2 | ((w >> 29) & 3)) << 43 >> 31;
+            page[w & 31] = (pc & ~0xFFFull) + uint64_t(imm);
+        } else if ((w & 0xFFC0001F) == 0xB9400008 && page[(w >> 5) & 31]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The plugin modules of ExeFS mods (prepare/exefs_mods.h): subsdk1..subsdk9 of the game folder's library.
+static std::vector<const ModuleInfo*> g_plugins;
+
+static void init_module(CPU& c, const ModuleInfo& m);
+
+static void init_plugin(CPU& c, const ModuleInfo& m) {
+    if (sdk_style_init(m)) {
+        init_module(c, m);
+        return;
+    }
+    log("%s: a plugin module: its DT_INIT %s", m.name, describe(dt_init(m)).c_str());
+    call_preserving(c, dt_init(m));
+    log("%s: initialized", m.name);
+}
+
 static void init_module(CPU& c, const ModuleInfo& m) {
     call_preserving(c, dt_init(m));
     uint32_t status = ld<uint32_t>(init_status_addr(m));
@@ -149,6 +182,16 @@ void cpu_profile_register(const char* name);  // cpu_profile.cpp
 
 static void nn_main(CPU& c) {
     init_module(c, nx_module_sdk);
+    // Code mods: their modules after the SDK, as Horizon's rtld initializes them (the reverse of the load order), then
+    // what they changed in the code is noted for the next preparation (mod_code.h)
+    for (const ModuleInfo* p : g_plugins) init_plugin(c, *p);
+    if (!g_plugins.empty()) {
+        mod_code::route_hooked_hle();
+        if (size_t unknown = mod_code::journal_checkpoint("after the plugins started"))
+            log("mod code: %zu changes to the code are not in this preparation yet: prepare the game again for them "
+                "to take effect", unknown);
+        mod_code::start_journal_thread();
+    }
 #ifdef NX_GAME_DYNAMIC
     if (const ModuleInfo* sub = plat::game_module("subsdk0")) init_module(c, *sub);
 #elif defined(NX_HAS_SUBSDK0)
@@ -221,8 +264,19 @@ void boot() {
 #ifdef NX_GAME_DYNAMIC
     std::vector<const ModuleInfo*> mods = {&nx_module_main};
     if (const ModuleInfo* sub = plat::game_module("subsdk0")) mods.push_back(sub);
+    // Plugin modules of ExeFS mods, between subsdk0 and sdk as on Horizon (prepare/exefs_mods.h)
+    for (int n = 1; n <= 9; n++)
+        if (const ModuleInfo* p = plat::game_module(("subsdk" + std::to_string(n)).c_str())) g_plugins.push_back(p);
+    if (!g_plugins.empty()) {
+        mod_code::prepare_for_plugins();
+        for (const ModuleInfo* p : g_plugins) {
+            log("mod code: plugin module %s", p->name);
+            mods.push_back(p);
+        }
+    }
     mods.push_back(&nx_module_sdk);
     load_modules(mods.data(), mods.size(), plat::data_root() + "/analysis");
+    if (!g_plugins.empty()) mod_code::align_module_vm();
 #else
 #ifdef NX_HAS_SUBSDK0
     const ModuleInfo* mods[] = {&nx_module_main, &nx_module_subsdk0, &nx_module_sdk};

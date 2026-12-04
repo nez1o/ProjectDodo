@@ -12,6 +12,7 @@
 
 #if defined(NX_LAUNCHER_PREPARE)
 #include "gamelib.h"
+#include "exefs_mods.h"
 #include "prepare.h"
 #endif
 
@@ -115,7 +116,9 @@ bool prepare_library_stale(const std::string& folder) {
     if (host.empty()) return false;
     std::ifstream f(u8p(folder) / "game" / host / "abi.txt");
     std::string abi;
-    return (f >> abi) && abi != gl::abi();
+    if ((f >> abi) && abi != gl::abi()) return true;
+    // the ExeFS mods enabled now are not the ones the library was built with (prepare/exefs_mods.h)
+    return prep::exefs_mods::current_fingerprint(u8p(folder)) != prep::exefs_mods::library_fingerprint(u8p(folder), host);
 #else
     (void)folder;
     return false;

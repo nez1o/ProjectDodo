@@ -75,7 +75,7 @@ set_target_properties(nx_gamelib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The hash of recomp/*.py the C++ recompiler matches (recomp/SOURCE): gen/recomp_source.txt.
 file(STRINGS "${NX_PREPARE_DIR}/recomp/SOURCE" NX_RECOMP_SOURCE LIMIT_COUNT 1)
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NX_PREPARE_DIR}/recomp/SOURCE")
-add_library(nx_prepare STATIC "${NX_PREPARE_DIR}/prepare.cpp")
+add_library(nx_prepare STATIC "${NX_PREPARE_DIR}/prepare.cpp" "${NX_PREPARE_DIR}/exefs_mods.cpp")
 target_include_directories(nx_prepare PUBLIC "${NX_PREPARE_DIR}")
 target_compile_definitions(nx_prepare PRIVATE NX_RECOMP_SOURCE="${NX_RECOMP_SOURCE}")
 target_link_libraries(nx_prepare PUBLIC nx_prepare_io nx_recomp nx_gamelib Threads::Threads)

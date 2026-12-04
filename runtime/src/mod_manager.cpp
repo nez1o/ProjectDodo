@@ -597,8 +597,24 @@ bool import_from_folder(const std::string& data_root, const fs::path& src, std::
         // atmosphere/contents/<title id>/romfs: named after the folder picked, not the title id
         bool title_id = want.size() == 16 && std::all_of(want.begin(), want.end(), [](char c) { return std::isxdigit(uint8_t(c)); });
         if (ieq_romfs(want) || pack.empty() || title_id) want = stem_of(src);
-        return install_staged(data_root, want, out_id, error,
-                              [&](const fs::path& staging) { return copy_tree(found, staging / "romfs", error); });
+        // its exefs/ too, beside the romfs/ as an emulator's mod folder has it (prepare/exefs_mods.h loads it)
+        const fs::path exefs = find_child(pack, ieq_exefs);
+        return install_staged(data_root, want, out_id, error, [&](const fs::path& staging) {
+            return copy_tree(found, staging / "romfs", error) && (exefs.empty() || copy_tree(exefs, staging / "exefs", error));
+        });
+    }
+    // An ExeFS mod alone (IPS / pchtxt patches, a plugin module): its exefs/ folder
+    {
+        fs::path ex, expack;
+        Found exefs = find_named_root(src, ieq_exefs, &ex, &expack);
+        if (exefs == Found::Several) return set_err(error, "several exefs/ folders found; pick one mod folder"), false;
+        if (exefs == Found::One && !exefs_is_nookkit(files_under(ex))) {
+            std::string want = stem_of(expack);
+            bool title_id = want.size() == 16 && std::all_of(want.begin(), want.end(), [](char c) { return std::isxdigit(uint8_t(c)); });
+            if (ieq_exefs(want) || expack.empty() || title_id) want = stem_of(src);
+            return install_staged(data_root, want, out_id, error,
+                                  [&](const fs::path& staging) { return copy_tree(ex, staging / "exefs", error); });
+        }
     }
     Found nookkit = find_named_root(src, ieq_nookkit, &found, &pack);
     if (nookkit == Found::Several) return set_err(error, "several NookKit/ folders found; pick one mod folder"), false;

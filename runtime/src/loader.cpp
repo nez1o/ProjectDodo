@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -16,6 +17,8 @@
 #include <vector>
 
 #include <nx/runtime.h>
+
+#include "mod_code.h"
 
 #include "platform.h"
 
@@ -329,7 +332,14 @@ struct FastModule {
     const FuncEntry* funcs;
     const uint32_t* block;
 };
-FastModule g_fast[4];
+FastModule g_fast[12];
+// The relocations bound to an HLE function (slot, name): a code mod that hooks the SDK function of that name gets
+// those calls instead (mod_code::route_hooked_hle)
+struct HleSlot {
+    uint64_t slot;
+    const char* name;
+};
+std::vector<HleSlot> g_hle_slots;
 size_t g_fast_count = 0;
 
 // SDK nn::nfc / nn::nfp are reached through vtables (nx::call), not main PLT HLE slots.
@@ -414,6 +424,8 @@ inline uint32_t cache_slot(uint64_t rel) {
                         (unsigned long long)c.x[k + 1], (unsigned long long)c.x[k + 2],
                         (unsigned long long)(k + 3 < 31 ? c.x[k + 3] : c.x[31]));
                 backtrace(c);
+                // code a mod made: the next preparation makes a function of it (mod_code.h)
+                if (mod_code::plugins_loaded()) mod_code::note_entry(t);
                 fatal("call into the middle of a function: %s (lr %s)", describe(t).c_str(), describe(c.x[30]).c_str());
             }
             uint64_t rel = t - g_cache_base;
@@ -525,6 +537,73 @@ void put_env(const char* name, const std::string& value) {
 }
 }  // namespace
 
+std::vector<LoadedModule> mod_code::loaded_modules() { return g_modules; }
+
+// A plugin that hooked an SDK function the runtime implements itself (HLE): the game reaches the HLE function through
+// its relocations, never the SDK's code the hook is written into. So the hook's target gets those calls, and its way
+// back to the original (the trampoline, which would run the SDK's own code) runs the HLE function instead.
+void mod_code::route_hooked_hle() {
+    auto plugin_of = [](uint64_t a) -> const LoadedModule* {
+        const LoadedModule* m = module_at(a);
+        return m && std::strncmp(m->info->name, "subsdk", 6) == 0 && std::strcmp(m->info->name, "subsdk0") != 0 ? m : nullptr;
+    };
+    auto disk_words = [](const LoadedModule& m, uint64_t off, uint32_t* out, size_t n) {
+        std::ifstream f(plat::data_root() + "/analysis/" + m.info->name + ".bin", std::ios::binary);
+        f.seekg(std::streamoff(off));
+        return bool(f.read(reinterpret_cast<char*>(out), std::streamsize(n * 4)));
+    };
+    std::map<std::string, std::vector<uint64_t>> slots;
+    for (const HleSlot& h : g_hle_slots) slots[h.name].push_back(h.slot);
+    size_t routed = 0;
+    for (const auto& [name, list] : slots) {
+        const uint64_t real = find_symbol(name.c_str());
+        const LoadedModule* m = real ? module_at(real) : nullptr;
+        if (!m || plugin_of(real) || real + 24 > m->base + m->info->text + m->info->text_size) continue;
+        uint32_t was[6], now[6];
+        std::memcpy(now, reinterpret_cast<const void*>(real), sizeof now);
+        if (!disk_words(*m, real - m->base, was, 6) || std::memcmp(was, now, sizeof now) == 0) continue;
+        // the hook: "b X", or "[nop] ldr x17, #8; br x17; .quad X"
+        uint64_t x = 0;
+        if ((now[0] & 0xFC000000u) == 0x14000000u) x = real + uint64_t(int64_t(int32_t(now[0] << 6) >> 6) * 4);
+        for (int k = 0; k < 2 && !x; k++)
+            if (now[k] == 0x58000051u && now[k + 1] == 0xD61F0220u) std::memcpy(&x, &now[k + 2], 8);
+        const LoadedModule* pl = x ? plugin_of(x) : nullptr;
+        if (!pl) {
+            log("mod code: %s is changed at %s, not as a hook this runtime knows", name.c_str(), describe(real).c_str());
+            continue;
+        }
+        // the trampoline: changed code in the plugin that goes back to the hooked function (real + 4 .. real + 20)
+        uint64_t tramp = 0;
+        {
+            const ModuleInfo* pi = pl->info;
+            std::vector<uint32_t> disk(size_t(pi->text_size / 4));
+            if (disk_words(*pl, pi->text, disk.data(), disk.size())) {
+                const uint32_t* mem = reinterpret_cast<const uint32_t*>(pl->base + pi->text);
+                uint64_t run = 0;
+                for (size_t k = 0; k < disk.size() && !tramp; k++) {
+                    if (mem[k] == disk[k]) {
+                        run = 0;
+                        continue;
+                    }
+                    const uint64_t a = pl->base + pi->text + 4 * k;
+                    if (!run) run = a;
+                    uint64_t t = 0;
+                    if ((mem[k] & 0xFC000000u) == 0x14000000u) t = a + uint64_t(int64_t(int32_t(mem[k] << 6) >> 6) * 4);
+                    else if (k + 1 < disk.size()) t = uint64_t(mem[k]) | uint64_t(mem[k + 1]) << 32;
+                    if (t > real && t <= real + 20) tramp = run;
+                }
+            }
+        }
+        for (uint64_t slot : list) *reinterpret_cast<uint64_t*>(slot) = x;
+        if (tramp) hle_call_overrides()[tramp] = hle_lookup(name.c_str());
+        log("mod code: %s hooked by %s: the game's %zu calls go to %s, its original %s", name.c_str(), pl->info->name,
+            list.size(), describe(x).c_str(), tramp ? ("(the trampoline at " + describe(tramp) + ") runs the HLE").c_str()
+                                                     : "has no trampoline found");
+        routed++;
+    }
+    if (routed) log("mod code: %zu HLE functions hooked by plugins", routed);
+}
+
 void load_modules(const ModuleInfo* const* mods, size_t count, const std::string& data_dir) {
     nx_variant_on = std::getenv("NX_SPEEDFIX") && std::getenv("NX_SPEEDFIX")[0] == '1';
     // The SpeedFix's files without its code (a game folder whose main was compiled without the patch): 60 presents a
@@ -555,7 +634,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
         const ModuleInfo* mi = mods[i];
         uint64_t image = mi->data + mi->data_size;
         uint64_t size = ((mi->bss + mi->bss_size) + 0xFFF) & ~0xFFFull;
-        if (!commit(mi->base, size)) fatal("cannot commit module %s", mi->name);
+        if (!mod_code::commit_module(mi->name, mi->base, size)) fatal("cannot commit module %s", mi->name);
         std::string path = data_dir + "/" + mi->name + ".bin";
         std::ifstream f(path, std::ios::binary | std::ios::ate);
         if (!f) fatal("missing %s (run tools/nso2bin.py)", path.c_str());
@@ -586,7 +665,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
 #ifdef NX_GAME_DYNAMIC
         if (!g_anchor && mi->func_count) g_anchor = reinterpret_cast<uintptr_t>(mi->funcs[0].fn);
 #endif
-        if (g_fast_count < 4) g_fast[g_fast_count++] = fast_module(mi);
+        if (g_fast_count < 12) g_fast[g_fast_count++] = fast_module(mi);
         {  // the call cache covers every module while they all fit 2^34 bytes (keys are 32-bit words)
             static const bool cache = [] {
                 const char* e = std::getenv("NX_CALL_CACHE");
@@ -627,10 +706,14 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
             }
             const Symbol& s = mi->symbols[r.sym];
             uint64_t target = 0;
-            if (s.type == 2 || s.imported) {
+            // A code mod's plugin module (subsdk1..9) hooks the game's own nnMain, not the runtime's stand-in for it
+            const bool plugin = std::strncmp(mi->name, "subsdk", 6) == 0 && std::strcmp(mi->name, "subsdk0") != 0;
+            if (plugin && std::strcmp(s.name, "nnMain") == 0) target = find_symbol(s.name);
+            if (!target && (s.type == 2 || s.imported)) {
                 if (hle_lookup(s.name)) {
                     target = hle_address(s.name);
                     hle++;
+                    g_hle_slots.push_back({uint64_t(slot), s.name});
                 }
             }
             if (!target) {

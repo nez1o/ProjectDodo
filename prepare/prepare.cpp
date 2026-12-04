@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "acnh_data.h"
+#include "exefs_mods.h"
 #include "gamelib.h"
 #include "io_util.h"
 #include "nso.h"
@@ -70,6 +71,12 @@ struct Failure {
 // ---- files ------------------------------------------------------------------------------------------------------
 
 // A relative path as the folder's indexes write it: UTF-8, '/' separated.
+std::string hex(uint64_t v) {
+    char b[24];
+    std::snprintf(b, sizeof b, "0x%llx", static_cast<unsigned long long>(v));
+    return b;
+}
+
 std::string generic(const fs::path& p) {
     const std::u8string g = p.generic_u8string();
     return std::string(reinterpret_cast<const char*>(g.data()), g.size());
@@ -444,6 +451,29 @@ private:
             job().st.out = str(out_);
         }
         gen_ = out_ / "gen";
+        // ExeFS mods (exefs_mods.h): the patches of the enabled mods, applied to the modules before they are recompiled
+        {
+            std::map<std::string, std::string> bids;
+            for (const np::ModuleInfo& m : r_.modules)
+                if (m.valid && m.name != "rtld" && !m.build_id.empty()) bids[m.name] = m.build_id;
+            mods_ = exefs_mods::collect(out_, bids);
+            for (const std::string& n : mods_.notes) log("exefs mods: " + n);
+            // the code journal of the plugins (runtime/src/mod_code.h): what they change while the game runs
+            if (!mods_.plugins.empty()) {
+                journal_ = exefs_mods::read_journal(out_);
+                if (!journal_.hash.empty()) {
+                    size_t sites = 0, entries = 0;
+                    for (auto& [m, w] : journal_.words) sites += w.size();
+                    for (auto& [m, e] : journal_.entries) entries += e.size();
+                    log("exefs mods: code journal: " + std::to_string(sites) + " dynamic sites, " + std::to_string(entries) +
+                        " functions found while playing");
+                    mods_.fingerprint += "+" + journal_.hash;
+                }
+            }
+            log("exefs mods: " + (mods_.patches.empty() && mods_.plugins.empty()
+                                      ? std::string("none")
+                                      : std::to_string(mods_.mods.size()) + " mod(s), fingerprint " + mods_.fingerprint));
+        }
         // What the folder held before: the last preparation's main (game.ini), and whether that one ended.
         previous_build_ = folder_build_id(out_);
         complete_before_ = fs::exists(out_ / ".import" / "complete", ec);
@@ -606,9 +636,28 @@ private:
             // the loader maps it whole and checks its size against the recompiled table's data segment end
             if (image.size() != uint64_t(h.seg[2].mem_offset) + h.seg[2].size)
                 fail("exefs/" + m.name + ": its data segment does not end its image");
+            if (mods_.patches.count(m.name)) {
+                size_t left = 0;
+                const uint64_t changed = exefs_mods::apply(mods_, m.name, image, &left);
+                log("exefs mods: analysis/" + m.name + ".bin: " + std::to_string(changed) + " bytes changed" +
+                    (left ? ", " + std::to_string(left) + " patches past its end left out" : ""));
+            }
             write_bytes_atomic(an / u8(m.name + ".bin"), image);
+            module_size_[m.name] = image.size() + h.bss_size;
             log("exefs: analysis/" + m.name + ".bin (" + std::to_string(image.size()) + " bytes)");
             if (cancel_) throw Failure{4, "cancelled"};
+        }
+        // Plugin modules of the ExeFS mods (exefs_mods.h): their images too, for the loader
+        plugin_nso_.clear();
+        for (const exefs_mods::Plugin& pl : mods_.plugins) {
+            std::vector<uint8_t> image;
+            np::NsoHeader h;
+            np::NsoStatus st = np::nso_file_to_flat(str(pl.path), image, &h);
+            if (!st.ok()) fail(pl.mod + "/exefs/" + pl.name + ": " + st.what);
+            write_bytes_atomic(an / u8(pl.name + ".bin"), image);
+            module_size_[pl.name] = image.size() + h.bss_size;
+            plugin_nso_[pl.name] = pl.path;
+            log("exefs mods: analysis/" + pl.name + ".bin (" + pl.mod + ", " + std::to_string(image.size()) + " bytes)");
         }
         const fs::path npdm = u8(r_.npdm);
         if (!same_file(npdm, ex / "main.npdm")) copy_file_atomic(npdm, ex / "main.npdm", cancel_);
@@ -628,10 +677,58 @@ private:
         const std::string speedfix = with_variant && !hooks_path.empty() ? speedfix_for(build_id_) : "";
         const fs::path speedfix_file = gen_ / "speedfix_main.pchtxt";
         struct Mod {
-            const char* name;
+            std::string name;
             uint64_t base;
-        } mods[] = {{"sdk", 0x4010000000ull}, {"subsdk0", 0x4018000000ull}, {"main", 0x4000000000ull}};
-        const double weight[] = {0.08, 0.04, 0.88};  // main is ~90% of the functions
+            std::string nso;
+        };
+        std::vector<Mod> mods = {{"sdk", 0x4010000000ull, str(out_ / "exefs" / "sdk")},
+                                 {"subsdk0", 0x4018000000ull, str(out_ / "exefs" / "subsdk0")},
+                                 {"main", 0x4000000000ull, str(out_ / "exefs" / "main")}};
+        std::vector<double> weight = {0.08, 0.04, 0.88};  // main is ~90% of the functions
+        if (!plugin_nso_.empty()) {
+            // As Horizon lays them out (what exlaunch and Skyline look for): main, subsdk0, the plugins, sdk last, each
+            // right after the one before, so a plugin is near enough to main for one-instruction hooks (b, +-128 MB)
+            auto up = [](uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); };
+            uint64_t next = up(0x4000000000ull + module_size_["main"], 0x200000);
+            mods[1].base = next;  // subsdk0
+            log("exefs mods: subsdk0 at " + hex(next));
+            next = up(next + module_size_["subsdk0"], 0x200000);
+            for (const auto& [name, path] : plugin_nso_) {
+                mods.push_back(Mod{name, next, str(path)});
+                weight.push_back(0.01);
+                log("exefs mods: " + name + " at " + hex(next));
+                next = up(next + module_size_[name], 0x200000);
+            }
+            mods[0].base = up(next, 0x1000000);
+            if (mods[0].base + module_size_["sdk"] > 0x4020000000ull)
+                fail("the plugin modules are too big to fit between subsdk0 and sdk");
+            log("exefs mods: sdk at " + hex(mods[0].base));
+        }
+        // The journal's functions, and the code its words branch to: a hook's callback in a plugin, the place in the
+        // game its trampoline goes back to (b / bl targets, and 64-bit literals as "ldr x17, #8; br x17" keeps them)
+        std::map<std::string, std::set<uint64_t>> jentries;
+        if (!plugin_nso_.empty()) {
+            jentries = journal_.entries;
+            auto add_target = [&](uint64_t abs) {
+                for (const Mod& k : mods)
+                    if (abs >= k.base && abs < k.base + module_size_[k.name] && !(abs & 3)) {
+                        jentries[k.name].insert(abs - k.base);
+                        return;
+                    }
+            };
+            for (const Mod& mm : mods) {
+                auto jw = journal_.words.find(mm.name);
+                if (jw == journal_.words.end()) continue;
+                for (const auto& [off, ws] : jw->second) {
+                    for (uint32_t w : ws)
+                        if ((w & 0x7C000000u) == 0x14000000u)  // b, bl
+                            add_target(mm.base + off + uint64_t(int64_t(int32_t(w << 6) >> 6) * 4));
+                    if (auto nx = jw->second.find(off + 4); nx != jw->second.end())
+                        for (uint32_t lo : ws)
+                            for (uint32_t hi : nx->second) add_target(uint64_t(lo) | uint64_t(hi) << 32);
+                }
+            }
+        }
         double before = 0;
         try {
             fs::create_directories(gen_);
@@ -640,20 +737,27 @@ private:
             fs::remove_all(gen_ / "split", ec);  // regrouped from the files written now (gamelib split())
             fs::remove(speedfix_file, ec);
             if (!speedfix.empty()) write_text_atomic(speedfix_file, speedfix);
-            for (int k = 0; k < 3; k++) {
+            for (size_t k = 0; k < mods.size(); k++) {
                 const Mod& m = mods[k];
-                if (main_only && std::string(m.name) != "main") {
+                if (main_only && m.name != "main") {
                     before += weight[k];
                     continue;
                 }
                 rc::RecompOptions ro;
-                ro.nso = str(out_ / "exefs" / m.name);
+                ro.nso = m.nso;
                 ro.out_dir = str(gen_ / m.name);
                 ro.name = m.name;
                 ro.base = m.base;
                 ro.cancel = &cancel_;
-                const bool main = std::string(m.name) == "main";
+                const bool main = m.name == "main";
                 if (main) ro.hooks_text = hooks_text;
+                if (auto it = mods_.patches.find(m.name); it != mods_.patches.end())
+                    for (const exefs_mods::BytePatch& p : it->second) ro.patches.emplace_back(p.offset, p.bytes);
+                if (!plugin_nso_.empty()) {
+                    if (auto jw = journal_.words.find(m.name); jw != journal_.words.end())
+                        for (const auto& [off, ws] : jw->second) ro.dynamic[off] = std::vector<uint32_t>(ws.begin(), ws.end());
+                    if (auto je = jentries.find(m.name); je != jentries.end()) ro.entries.assign(je->second.begin(), je->second.end());
+                }
                 if (main && !speedfix.empty()) ro.variant = str(speedfix_file);
                 ro.log = [](const std::string& s) { log(s); };
                 ro.progress = [this, before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
@@ -667,6 +771,13 @@ private:
                 before += weight[k];
             }
             write_text_atomic(gen_ / "recomp_source.txt", std::string(kRecompSource) + "\n");
+            // what the player compares the code mods' changes with (runtime/src/mod_code.cpp)
+            std::error_code rec;
+            if (!plugin_nso_.empty()) {
+                if (std::string je; !exefs_mods::write_compiled(out_, journal_, &je)) log("exefs mods: " + je);
+            } else {
+                fs::remove(out_ / ".import" / "mod_code_compiled.tsv", rec);
+            }
         } catch (const Failure&) {
             throw;
         } catch (const std::exception& e) {
@@ -990,10 +1101,20 @@ private:
     }
 
     // ---- Compile ----
+    // Built from this main for this runtime, with the ExeFS mods enabled now (game/<platform>/mods.txt).
+    bool library_current(const std::string& t) const {
+        if (!gl::library_current(str(out_), t, build_id_, o_.x86_level)) return false;
+        const std::string had = exefs_mods::library_fingerprint(out_, t);
+        if (had != mods_.fingerprint) {
+            log(t + ": its library was built with other ExeFS mods (" + had + ", now " + mods_.fingerprint + ")");
+            return false;
+        }
+        return true;
+    }
     bool chosen_libraries_built() const {
         if (targets_.empty()) return false;
         for (const auto& t : targets_)
-            if (!gl::library_current(str(out_), t, build_id_, o_.x86_level)) return false;
+            if (!library_current(t)) return false;
         return true;
     }
 
@@ -1011,7 +1132,7 @@ private:
                 std::lock_guard<std::mutex> l(job().m);
                 job().st.platform = int(k + 1), job().st.platforms = int(n);
             }
-            if (!all && gl::library_current(str(out_), targets_[k], build_id_, o_.x86_level)) {  // from an earlier preparation
+            if (!all && library_current(targets_[k])) {  // from an earlier preparation
                 log(targets_[k] + ": its library is already built from this game's main, kept");
                 continue;
             }
@@ -1033,6 +1154,7 @@ private:
             int rc = gl::build(g, e);
             if (rc) return err_ = (rc == 4 ? std::string("cancelled") : "compile (" + targets_[k] + "): " + e), rc;
             log(targets_[k] + ": " + gl::find_target(targets_[k])->lib_name + " built");
+            if (std::string me; !exefs_mods::write_library_fingerprint(out_, targets_[k], mods_, &me)) return err_ = me, 1;
             std::error_code ec;
             if (own_cache) fs::remove_all(cache, ec);  // its objects, of no use to the next platform
         }
@@ -1082,7 +1204,7 @@ private:
                                                             " romfs files" + (in_place_ ? " (in place)" : " (romfs.pak)") + "\n");
         std::string libs;
         for (const auto& t : targets_)
-            if (gl::library_current(str(out_), t, build_id_, o_.x86_level)) libs += (libs.empty() ? "" : ", ") + t;
+            if (library_current(t)) libs += (libs.empty() ? "" : ", ") + t;
         log("done: " + str(out_) + " (" + (version_.empty() ? build_id_ : version_) + "; " +
             (libs.empty() ? std::string("no library") : "the game's code for " + libs) + ")");
         progress(1);
@@ -1102,6 +1224,10 @@ private:
     const Options& o_;
     std::atomic<bool>& cancel_;
     np::ProbeResult r_;
+    exefs_mods::Found mods_;
+    exefs_mods::Journal journal_;
+    std::map<std::string, uint64_t> module_size_;        // image + bss of each module (the game's and the plugins')
+    std::map<std::string, fs::path> plugin_nso_;          // plugin module name -> its NSO in the mod's folder
     fs::path out_, gen_;
     std::vector<std::string> targets_;
     std::string build_id_, version_, previous_build_, err_, index_;

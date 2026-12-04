@@ -305,6 +305,9 @@ std::vector<Fde> parse_ehframe(const Module& m) {
     const auto& b = m.image;
     uint64_t hdr = m.eh_frame_hdr[0];
     if (!hdr) return {};
+    // A module built without unwind tables (an exlaunch plugin: -fno-unwind-tables) points MOD0 at an empty
+    // .eh_frame_hdr: no FDEs, its functions are bounded by their entries alone
+    if (m.eh_frame_hdr[1] < 4 || !m.in_image(int64_t(hdr)) || b[hdr] != 1) return {};
     uint8_t version = at(b, hdr), frame_enc = at(b, hdr + 1), count_enc = at(b, hdr + 2), table_enc = at(b, hdr + 3);
     if (version != 1) throw std::runtime_error("eh_frame_hdr version");
     uint64_t p = hdr + 4;
