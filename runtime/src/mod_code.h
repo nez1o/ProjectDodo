@@ -28,6 +28,10 @@ bool commit_module(const char* name, uint64_t base, uint64_t size);
 void prepare_for_plugins();
 bool plugins_loaded();
 
+// rtld's own data a plugin may import (nn::ro::detail::g_pAutoLoadList, g_LookupGlobalManualFunctionPointer): in the
+// rtld stand-in, an empty list and no function. 0 for any other name.
+uint64_t rtld_symbol(const char* name);
+
 // After the modules are loaded: each segment reported in whole pages, as Horizon maps them (code, read-only, data
 // back to back). The loader reports their exact sizes, and exlaunch's scan takes the gap left between the code and the
 // read-only data of a module for the end of it.

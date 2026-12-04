@@ -35,6 +35,7 @@ struct Found {
     std::vector<std::string> mods;                            // enabled mods with ExeFS files, in game.mods order
     std::map<std::string, std::vector<BytePatch>> patches;    // module name -> its patches, lowest priority first
     std::vector<Plugin> plugins;                              // by name (subsdk1 first); one per name, first mod wins
+    std::vector<std::filesystem::path> code_lists;            // <mod>/exefs/dodo_code.tsv of the enabled mods
     std::vector<std::string> notes;                           // what was taken and what was left, for the log
     std::string fingerprint;                                  // "none" without ExeFS patches
 };
@@ -55,7 +56,9 @@ struct Journal {
     std::map<std::string, std::set<uint64_t>> entries;                    // module -> offsets
     std::string hash;                                                      // "" without a journal
 };
-Journal read_journal(const std::filesystem::path& game_folder);
+// With `mods`: the enabled mods' own lists of such places too (<mod>/exefs/dodo_code.tsv, the journal's format), so
+// that what a plugin changes only now and then (a feature turned off) is compiled in from the first preparation.
+Journal read_journal(const std::filesystem::path& game_folder, const Found* mods = nullptr);
 // The words the library's code knows (.import/mod_code_compiled.tsv), for the player to tell what is new.
 bool write_compiled(const std::filesystem::path& game_folder, const Journal& j, std::string* error = nullptr);
 

@@ -720,6 +720,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
                 target = find_symbol(s.name);
                 if (target) linked++;
             }
+            if (!target && plugin) target = mod_code::rtld_symbol(s.name);
             if (!target && !s.imported) target = lm.base + s.value;
             if (!target) {
                 // Unresolved: functions get a logging stub; data stays null.

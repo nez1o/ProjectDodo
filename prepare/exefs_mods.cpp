@@ -300,6 +300,10 @@ Found collect(const fs::path& game_folder, const std::map<std::string, std::stri
                     f.notes.push_back(from + ": no @nsobid line, left out");
                     continue;
                 }
+            } else if (lname == "dodo_code.tsv") {
+                f.code_lists.push_back(p);
+                f.notes.push_back(from + ": the places in code this mod changes while the game runs");
+                continue;
             } else if (lname == "main.npdm") {
                 f.notes.push_back(from + ": the Switch's process permissions, not needed here");
                 continue;
@@ -399,10 +403,14 @@ uint64_t apply(const Found& f, const std::string& module, std::vector<uint8_t>& 
     return changed;
 }
 
-Journal read_journal(const fs::path& game_folder) {
+Journal read_journal(const fs::path& game_folder, const Found* mods) {
     Journal j;
-    std::string text;
-    if (!read_file(game_folder / ".import" / "mod_code.tsv", text)) return j;
+    std::string text, more;
+    read_file(game_folder / ".import" / "mod_code.tsv", text);
+    if (mods)
+        for (const fs::path& p : mods->code_lists)
+            if (read_file(p, more)) text += "\n" + more;
+    if (text.empty()) return j;
     std::istringstream in(text);
     std::string line, canon;
     std::set<std::string> lines;
@@ -463,7 +471,7 @@ std::string current_fingerprint(const fs::path& game_folder) {
     }
     Found f = collect(game_folder, bids);
     if (!f.plugins.empty())
-        if (Journal j = read_journal(game_folder); !j.hash.empty()) f.fingerprint += "+" + j.hash;
+        if (Journal j = read_journal(game_folder, &f); !j.hash.empty()) f.fingerprint += "+" + j.hash;
     return f.fingerprint;
 }
 

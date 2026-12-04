@@ -336,6 +336,7 @@ const Entry kLauncherEn[] = {
     {"launcher.home.prepare_again", "Prepare again"},
     {"launcher.home.prepare_again.desc", "This folder has no game code for this computer yet: build it, keeping the rest"},
     {"launcher.home.prepare_again.stale", "Its game code is from another version of Project Dodo: build it again, keeping the rest"},
+    {"launcher.home.prepare_again.mods", "Your ExeFS mods changed: build the game's code again with them, keeping the rest"},
 };
 
 const Entry kLauncherPtBr[] = {

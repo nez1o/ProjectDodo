@@ -38,6 +38,8 @@ PrepareSpace prepare_space(const nx::prepare::ProbeResult& r, size_t platforms, 
 // Whether the game folder's library for this computer was built against another runtime than this launcher's (the
 // player refuses it): it must be prepared again. False when there is none or it does not say (abi.txt).
 bool prepare_library_stale(const std::string& folder);
+// Of those, the ones whose library was built with other ExeFS mods than the ones enabled now (prepare/exefs_mods.h)
+bool prepare_mods_stale(const std::string& folder);
 
 // ---- the probe of the picks, on its own thread ----------------------------------------------------------------
 

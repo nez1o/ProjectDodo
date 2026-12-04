@@ -460,7 +460,7 @@ private:
             for (const std::string& n : mods_.notes) log("exefs mods: " + n);
             // the code journal of the plugins (runtime/src/mod_code.h): what they change while the game runs
             if (!mods_.plugins.empty()) {
-                journal_ = exefs_mods::read_journal(out_);
+                journal_ = exefs_mods::read_journal(out_, &mods_);
                 if (!journal_.hash.empty()) {
                     size_t sites = 0, entries = 0;
                     for (auto& [m, w] : journal_.words) sites += w.size();
@@ -1124,8 +1124,10 @@ private:
     // variant, so that the platforms do not end up some with it and some without).
     int compile_all(bool all) {
         stage(Stage::Compile);
-        const bool own_cache = o_.cache.empty();
-        const std::string cache = own_cache ? str(out_ / ".import" / "zig-cache") : o_.cache;
+        // zig's cache goes once the libraries are built, except with plugin modules: their code journal brings
+        // preparations again soon, which then compile only what changed (prepare/exefs_mods.h)
+        const bool own_cache = o_.cache.empty() && mods_.plugins.empty();
+        const std::string cache = o_.cache.empty() ? str(out_ / ".import" / "zig-cache") : o_.cache;
         const size_t n = targets_.size();
         for (size_t k = 0; k < n; k++) {
             {

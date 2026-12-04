@@ -390,11 +390,13 @@ void refresh_save_profiles();
 
 // The game folder's library was built for another ACNHRecomp (the player would refuse it): prepared again first.
 bool g_build_stale = false;
+bool g_build_mods_stale = false;  // stale because the ExeFS mods enabled now are not the ones it was built with
 
 void set_build(const std::string& folder, bool remember) {
     g_build = Build();
     g_build_problem = find_build(folder, g_build);
     g_build_stale = *g_build_problem == 0 && !player_beside().empty() && prepare_library_stale(g_build.data);
+    g_build_mods_stale = g_build_stale && prepare_mods_stale(g_build.data);
     if (*g_build_problem == 0 && remember) {
         settings().set("launcher.build", folder);
         settings().save();
@@ -2442,6 +2444,12 @@ double g_opening_since = -1;
 
 void play() {
     if (g_opening_since >= 0) return;  // already starting
+    // ExeFS mods turned on or off, or changed while playing: the game's code is built again with them first
+    if (g_build_mods_stale && prepare_built() && is_prepared_folder(g_build.data)) {
+        g_autostart_at = -1;
+        g_prep_back = Page::Home, prep_open({g_build.data}, g_build.data, false);
+        return;
+    }
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once (issue #46)
         g_banner = trf("launcher.cpu_unsupported", missing);
         g_autostart_at = -1;
@@ -3545,7 +3553,9 @@ void page_home() {
                         std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
     if (again)
         acts.push_back({"##again", kIconRefresh, kGreen, tr("launcher.home.prepare_again"),
-                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});
+                        tr(!valid ? "launcher.home.prepare_again.desc"
+                                  : g_build_mods_stale ? "launcher.home.prepare_again.mods" : "launcher.home.prepare_again.stale"),
+                        true, 5});
 #if defined(__APPLE__)
     acts.push_back({"##desktop", kIconMonitorDown, kGreen, tr("launcher.home.install_app"),
                     tr("launcher.home.install_app.desc"), true, 3});

@@ -95,6 +95,13 @@ bool commit_module(const char* name, uint64_t base, uint64_t size) {
 
 bool plugins_loaded() { return g_plugins; }
 
+uint64_t rtld_symbol(const char* name) {
+    const uint64_t data = kRtldBase + 0x2000;
+    if (std::strcmp(name, "_ZN2nn2ro6detail15g_pAutoLoadListE") == 0) return data + 0x400;  // {front, back}: itself
+    if (std::strcmp(name, "_ZN2nn2ro6detail35g_LookupGlobalManualFunctionPointerE") == 0) return data + 0x420;  // null
+    return 0;
+}
+
 void prepare_for_plugins() {
     g_plugins = true;
     // the free window
@@ -116,6 +123,8 @@ void prepare_for_plugins() {
     st<int32_t>(ro + 16, 0);                       // eh_frame_hdr
     st<int32_t>(ro + 20, 0);
     st<int32_t>(ro + 24, int32_t(data + 0x200 - ro));  // the module object rtld would keep
+    st<uint64_t>(data + 0x400, data + 0x400);     // rtld_symbol: an empty module list
+    st<uint64_t>(data + 0x408, data + 0x400);
     vm_set(text, 0x1000, kMemCode, 5);
     vm_set(ro, 0x1000, kMemCode, 1);
     vm_set(data, 0x1000, kMemCodeData, 3);
