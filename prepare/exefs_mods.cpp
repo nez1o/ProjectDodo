@@ -382,7 +382,9 @@ Found collect(const fs::path& game_folder, const std::map<std::string, std::stri
         read_file(p.path, bytes);
         canon += "plugin:" + p.name + ":" + p.mod + ":" + std::to_string(bytes.size()) + ":" + hexu(fnv1a(bytes)) + "\n";
     }
-    f.fingerprint = canon.empty() ? "none" : hexu(fnv1a(canon));
+    // the revision of how mods are recompiled: a library built by an older one is built again
+    constexpr const char* kModsRevision = "exefs-mods r6";
+    f.fingerprint = canon.empty() ? "none" : hexu(fnv1a(std::string(kModsRevision) + "\n" + canon));
     return f;
 }
 

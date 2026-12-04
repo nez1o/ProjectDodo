@@ -591,6 +591,10 @@ void register_emit(std::map<std::string, Emitter::Handler>& h) {
         {"i_yield", &E::i_nop}, {"i_wfe", &E::i_nop}, {"i_wfi", &E::i_nop}, {"i_sev", &E::i_nop}, {"i_sevl", &E::i_nop},
         {"i_dc", &E::i_dc}, {"i_ic", &E::i_nop}, {"i_autia1716", &E::i_nop}, {"i_autib1716", &E::i_nop},
         {"i_pacia1716", &E::i_nop}, {"i_pacib1716", &E::i_nop},
+        // branch target and pointer authentication hints (code built with -mbranch-protection: plugin modules)
+        {"i_bti", &E::i_nop}, {"i_paciasp", &E::i_nop}, {"i_autiasp", &E::i_nop}, {"i_pacibsp", &E::i_nop},
+        {"i_autibsp", &E::i_nop}, {"i_paciaz", &E::i_nop}, {"i_autiaz", &E::i_nop}, {"i_pacibz", &E::i_nop},
+        {"i_autibz", &E::i_nop}, {"i_xpaclri", &E::i_nop},
         {"i_crc32b", &E::i_crc32b}, {"i_crc32h", &E::i_crc32h}, {"i_crc32w", &E::i_crc32w}, {"i_crc32x", &E::i_crc32x},
         {"i_crc32cb", &E::i_crc32cb}, {"i_crc32ch", &E::i_crc32ch}, {"i_crc32cw", &E::i_crc32cw},
         {"i_crc32cx", &E::i_crc32cx}, {"i_ngc", &E::i_ngc}, {"i_ngcs", &E::i_ngcs}, {"i_dmb", &E::i_dmb},

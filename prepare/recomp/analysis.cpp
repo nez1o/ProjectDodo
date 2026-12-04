@@ -252,9 +252,10 @@ std::optional<int64_t> bound(const Analysis& an, const Function& f, uint64_t bef
 }
 
 // re.search(r"(lsl|sxtw|uxtw) #(\d+)", s): the shift amount
-std::optional<int> shift_amount(const std::string& s) {
+std::optional<int> shift_amount(const std::string& s, bool gcc = false) {
     for (size_t i = 0; i < s.size(); i++) {
-        for (const char* w : {"lsl", "sxtw", "uxtw"}) {
+        for (const char* w : {"lsl", "sxtw", "uxtw", "sxth", "sxtb", "uxth", "uxtb"}) {
+            if (!gcc && (w[3] == 'h' || w[3] == 'b')) continue;
             size_t n = std::strlen(w);
             if (s.compare(i, n, w) == 0 && i + n + 1 < s.size() && s[i + n] == ' ' && s[i + n + 1] == '#') {
                 size_t k = i + n + 2, e = k;
@@ -277,8 +278,10 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
     int shift = 0;
     {
         std::vector<std::string> rest(ops.begin() + 2, ops.end());
-        if (auto sh = shift_amount(join(rest, ","))) shift = *sh;
+        if (auto sh = shift_amount(join(rest, ","), an.no_unwind)) shift = *sh;
     }
+    // GCC sign-extends the entry in the add ("sxtb #2", "sxth #2") after an unsigned ldrb / ldrh
+    const bool add_signed = an.no_unwind && ops.size() > 3 && (contains(ops[3], "sxtb") || contains(ops[3], "sxth"));
     std::optional<Def> ld;
     std::optional<int64_t> anchor;
     for (int pass = 0; pass < 2; pass++) {
@@ -296,7 +299,7 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
     const std::string& ld_mn = ld->mn;
     int size = ld_mn == "ldrb" ? 1 : ld_mn == "ldrh" ? 2 : ld_mn == "ldrsb" ? 1 : ld_mn == "ldrsh" ? 2
              : ld_mn == "ldrsw" ? 4 : ld_mn == "ldr" ? 4 : 0;
-    bool signed_ = ld_mn == "ldrsb" || ld_mn == "ldrsh" || ld_mn == "ldrsw";
+    bool signed_ = ld_mn == "ldrsb" || ld_mn == "ldrsh" || ld_mn == "ldrsw" || add_signed;
     // re.match(r"\[(\w+)(?:, (\w+))?", ld_ops[1])
     if (!size || ld->ops.size() < 2) return std::nullopt;
     const std::string& mem = ld->ops[1];
@@ -336,8 +339,10 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
     for (uint64_t a = f.start; a < f.end; a += 4) {
         auto [mn, op] = an.insns.get(a);
         auto o = split_ops(op);
-        if ((mn == "adrp" || mn == "adr" || mn == "add") && !o.empty() && regno(o[0]) == base_reg) {
-            auto c = const_of(an, f, a + 4, base_reg);
+        // GCC (a plugin module) can keep the table's address on the stack: any address the function makes is tried,
+        // and only a table whose entries all land in the function counts
+        if ((mn == "adrp" || mn == "adr" || mn == "add") && !o.empty() && (regno(o[0]) == base_reg || an.no_unwind)) {
+            auto c = const_of(an, f, a + 4, regno(o[0]));
             if (c && m.in_image(*c) && std::find(candidates.begin(), candidates.end(), *c) == candidates.end())
                 candidates.push_back(*c);
         }
@@ -356,6 +361,8 @@ bool looks_like_code_pointer(const Analysis& an, uint64_t a) {
     for (int k = 1; k < 4; k++) {
         auto [mn, op] = an.insns.get(a + 4 * uint64_t(k));
         if (mn == "add" && contains(op, "lsl #2")) return false;
+        if (an.no_unwind && mn == "add" && (contains(op, "xtb #2") || contains(op, "xth #2") || contains(op, "xtw #2")))
+            return false;  // the anchor of a GCC jump table
     }
     return true;
 }
@@ -595,6 +602,7 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     for (const Fde& f : parse_ehframe(m))
         if (t0 <= f.start && f.start < text_end) fdes.push_back(f);
     std::set<uint64_t> entries;
+    an.no_unwind = fdes.empty();
     for (auto& f : fdes) entries.insert(f.start);
     for (auto& [a, _] : an.plt) entries.insert(a);
     for (auto& [a, _] : an.names) entries.insert(a);
@@ -610,14 +618,21 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
             const std::string reg = op.substr(0, op.find(','));
             auto page = first_imm(op);
             if (!page) return;
-            for (uint64_t b = a + 4; b <= a + 12; b += 4) {
+            // "add xD, xN, #off" (any xD) in the next instructions, until xN is written again
+            for (uint64_t b = a + 4; b <= a + 32; b += 4) {
                 auto [mn2, op2] = insns.get(b);
-                if (mn2 != "add" || op2.rfind(reg + ", " + reg + ", #", 0) != 0) continue;
-                auto off = first_imm(op2.substr(op2.find('#') - 1));
-                if (!off) break;
-                const uint64_t t = uint64_t(*page + *off);
-                if (t0 <= t && t < text_end && !(t & 3) && insns.contains(t)) entries.insert(t);
-                break;
+                if (mn2.empty()) break;
+                auto o = split_ops(op2);
+                if (mn2 == "add" && o.size() == 3 && o[1] == reg && !o[2].empty() && o[2][0] == '#') {
+                    if (auto off = first_imm(o[2])) {
+                        const uint64_t t = uint64_t(*page + *off);
+                        if (t0 <= t && t < text_end && !(t & 3) && insns.contains(t)) entries.insert(t);
+                    }
+                    if (o[0] == reg) break;
+                    continue;
+                }
+                if (!o.empty() && o[0] == reg && !NO_DEST.count(mn2)) break;  // xN written: the page is gone
+                if (mn2 == "b" || mn2 == "br" || mn2 == "ret") break;
             }
         });
     }

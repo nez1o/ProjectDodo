@@ -82,6 +82,9 @@ void vm_set(uint64_t addr, uint64_t size, uint32_t state, uint32_t perm) {
 
 VmInfo vm_query(uint64_t addr) {
     std::lock_guard lk(g_vm_lock);
+    // Past the address space, as Horizon answers: one inaccessible block to the top, whose end wraps to 0 (a walk with
+    // svcQueryMemory, as exlaunch's module scan, ends when the next address wraps around)
+    if (const uint64_t top = kAddressSpaceBase + kAddressSpaceSize; addr >= top) return {top, 0 - top, kMemInaccessible, 0};
     auto it = g_vm.upper_bound(addr);
     uint64_t gap_end = it == g_vm.end() ? kAddressSpaceBase + kAddressSpaceSize : it->first;
     if (it != g_vm.begin()) {

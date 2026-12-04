@@ -559,6 +559,8 @@ void mod_code::route_hooked_hle() {
         const uint64_t real = find_symbol(name.c_str());
         const LoadedModule* m = real ? module_at(real) : nullptr;
         if (!m || plugin_of(real) || real + 24 > m->base + m->info->text + m->info->text_size) continue;
+        // the game's own functions the runtime stands in front of (nnMain): it still runs them, hooks and all
+        if (std::strcmp(m->info->name, "main") == 0) continue;
         uint32_t was[6], now[6];
         std::memcpy(now, reinterpret_cast<const void*>(real), sizeof now);
         if (!disk_words(*m, real - m->base, was, 6) || std::memcmp(was, now, sizeof now) == 0) continue;

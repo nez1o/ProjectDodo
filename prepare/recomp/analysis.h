@@ -129,6 +129,9 @@ struct Analysis {
     std::vector<uint64_t> unresolved_br;
     // br -> what is not known of its jump table, for the report; it may go elsewhere than its targets
     std::map<uint64_t, std::string> jump_notes;
+    // No unwind tables (a code mod's plugin module, built with GCC): its jump tables are GCC's too ("add xT, xA, wE,
+    // sxth #2" after an ldrb / ldrh), which the analysis then reads; the game's modules are left as they were
+    bool no_unwind = false;
     // The dynamic sites' other instructions (mnemonic, operands), as the analysis follows their branches
     std::map<uint64_t, std::vector<std::pair<std::string, std::string>>> dyn_insns;
 
