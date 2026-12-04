@@ -60,6 +60,10 @@ struct Options {
     // built at opt, the rest at "fast" (about a third quicker to compile; the game spends almost no time there).
     std::string build_id;
     bool split = true;
+    // Keep the objects in `work` for the next build, which then compiles only the files the recompiler changed (it
+    // writes a file only when its text changes) and precompiles a module's funcs.h only when that changed (ExeFS
+    // mods with plugins: their code journal brings builds again soon)
+    bool keep = false;
     unsigned jobs = 0;        // 0: the cores, as many as the memory holds
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(uint64_t done, uint64_t total, const std::string& item)> progress;

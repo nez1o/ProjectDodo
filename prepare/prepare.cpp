@@ -305,7 +305,7 @@ public:
     void run() {
         check();
         exefs();
-        const bool built = !fs::exists(gen_ / "main" / "table.cpp") && chosen_libraries_built();
+        const bool built = (keep_build() || !fs::exists(gen_ / "main" / "table.cpp")) && chosen_libraries_built();
         bool variant = o_.variant_60fps;
         if (built) {
             log("every platform chosen has its library built from this main for this version of Project Dodo: kept");
@@ -528,7 +528,7 @@ private:
         for (const auto& t : targets_)
             if (!gl::find_target(t)) refuse("no such platform: " + t + " (" + all_targets() + ")");
         log("platforms: " + join(targets_));
-        bool compile = !chosen_libraries_built() || fs::exists(gen_ / "main" / "table.cpp");
+        bool compile = !chosen_libraries_built() || (!keep_build() && fs::exists(gen_ / "main" / "table.cpp"));
         if (skip_recompile_ && !fs::exists(gen_ / "main" / "table.cpp")) compile = false;
         if (compile) {
             if (o_.zig.empty()) refuse("the toolchain (zig) that compiles the game's code is missing");
@@ -743,6 +743,8 @@ private:
             mark_own(gen_);
             std::error_code ec;
             fs::remove_all(gen_ / "split", ec);  // regrouped from the files written now (gamelib split())
+            for (int n = 1; n <= 9; n++)  // a plugin module of mods no longer enabled
+                if (const std::string pn = "subsdk" + std::to_string(n); !plugin_nso_.count(pn)) fs::remove_all(gen_ / pn, ec);
             fs::remove(speedfix_file, ec);
             if (!speedfix.empty()) write_text_atomic(speedfix_file, speedfix);
             for (size_t k = 0; k < mods.size(); k++) {
@@ -1109,6 +1111,10 @@ private:
     }
 
     // ---- Compile ----
+    // With plugin modules (exefs_mods.h) gen/ and the objects stay for the next preparation, which their code journal
+    // brings soon: it recompiles and compiles only what changed.
+    bool keep_build() const { return !mods_.plugins.empty(); }
+
     // Built from this main for this runtime, with the ExeFS mods enabled now (game/<platform>/mods.txt).
     bool library_current(const std::string& t) const {
         if (!gl::library_current(str(out_), t, build_id_, o_.x86_level)) return false;
@@ -1153,6 +1159,7 @@ private:
             g.build_id = build_id_;
             g.x86_level = o_.x86_level;
             g.jobs = o_.jobs;
+            g.keep = keep_build();
             g.cancel = &cancel_;
             g.log = [](const std::string& s) { log(s); };
             const std::string tag = targets_[k] + " (" + std::to_string(k + 1) + "/" + std::to_string(n) + ")";
@@ -1179,7 +1186,7 @@ private:
             fs::remove_all(out_ / "game" / t.name, ec);
             log(std::string(t.name) + ": its library was built from another version of the game (" + id + "), removed");
         }
-        fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
+        if (!keep_build()) fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
         if (own_cache) fs::remove_all(cache, ec);
         progress(1);
         return 0;

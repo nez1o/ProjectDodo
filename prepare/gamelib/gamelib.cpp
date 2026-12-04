@@ -715,8 +715,35 @@ int build(const Options& o, std::string& error) {
     auto cancelled = [&] { return o.cancel && o.cancel->load(); };
     std::error_code ec;
     fs::path work = u8p(o.work), gen = u8p(o.gen);
+    // objects kept from a build of another runtime, toolchain or level are of no use: they go
+    const std::string stamp = std::string(GL_GAME_ABI) + " " + std::to_string(kRevision) + " " + o.target + " " + o.opt +
+                              " " + std::to_string(o.x86_level) + " " + o.zig + "\n";
+    if (o.keep) {
+        std::ifstream in(work / "keep.txt");
+        std::string had((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (had != stamp) fs::remove_all(work, ec);
+    }
     fs::create_directories(work / "runtime" / "nx", ec);
-    for (const Embedded& e : kRuntime) std::ofstream(work / "runtime" / u8p(e.path), std::ios::binary) << e.text;
+    for (const Embedded& e : kRuntime) {  // rewritten only when changed: what was precompiled from them stays valid
+        const fs::path p = work / "runtime" / u8p(e.path);
+        std::ifstream in(p, std::ios::binary);
+        std::string had((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        if (had != e.text) std::ofstream(p, std::ios::binary) << e.text;
+    }
+    if (o.keep) std::ofstream(work / "keep.txt", std::ios::binary) << stamp;
+    // with o.keep: whether `out` is newer than every one of `in` (then it is not made again)
+    auto fresh = [&](const fs::path& out, std::initializer_list<fs::path> in) {
+        if (!o.keep) return false;
+        std::error_code e2;
+        const auto t = fs::last_write_time(out, e2);
+        if (e2) return false;
+        for (const fs::path& p : in) {
+            const auto ti = fs::last_write_time(p, e2);
+            if (e2 || ti > t) return false;
+        }
+        return true;
+    };
     std::vector<std::string> env = {"ZIG_GLOBAL_CACHE_DIR=" + o.cache, "ZIG_LOCAL_CACHE_DIR=" + o.cache};
     if (!o.zig_lib.empty()) env.push_back("ZIG_LIB_DIR=" + o.zig_lib);
 
@@ -802,6 +829,7 @@ int build(const Options& o, std::string& error) {
     for (const auto& [m, opt] : pchs) {
         if (cancelled()) return error = "cancelled", 4;
         fs::create_directories(work / m, ec);
+        if (fresh(u8p(pch_of(m, opt)), {gen / m / "funcs.h"})) continue;
         std::vector<std::string> a = base, lv = opt_flags(opt);
         a.insert(a.end(), lv.begin(), lv.end());
         // -fno-pch-timestamp: zig's cache hands back a PCH made by an earlier run when the headers' contents match,
@@ -834,6 +862,11 @@ int build(const Options& o, std::string& error) {
             const Src& s = srcs[k];
             fs::path obj = work / s.module / (u8s(s.file.stem()) + ".o");
             objects[k] = u8s(obj);
+            if (fresh(obj, {s.file, u8p(pch_of(s.module, s.opt))})) {  // kept from the last build, its file unchanged
+                size_t d = ++done;
+                if (o.progress) o.progress(d, srcs.size() + 1, s.module + "/" + u8s(s.file.filename()));
+                continue;
+            }
             std::vector<std::string> a = base, lv = opt_flags(s.opt);
             a.insert(a.end(), lv.begin(), lv.end());
             a.push_back("-I" + u8s(gen / s.module));
@@ -922,7 +955,7 @@ int build(const Options& o, std::string& error) {
     for (const auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == ".pdb" || e.path().extension() == ".lib") fs::remove(e.path(), ec);
     if (o.progress) o.progress(srcs.size() + 1, srcs.size() + 1, t->lib_name);
-    fs::remove_all(work, ec);
+    if (!o.keep) fs::remove_all(work, ec);
     return 0;
 }
 
