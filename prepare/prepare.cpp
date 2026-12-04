@@ -719,13 +719,21 @@ private:
             for (const Mod& mm : mods) {
                 auto jw = journal_.words.find(mm.name);
                 if (jw == journal_.words.end()) continue;
+                const auto& img = journal_.image[mm.name];
+                auto other = [&](uint64_t abs) { return abs < mm.base || abs >= mm.base + module_size_[mm.name]; };
                 for (const auto& [off, ws] : jw->second) {
-                    for (uint32_t w : ws)
-                        if ((w & 0x7C000000u) == 0x14000000u)  // b, bl
-                            add_target(mm.base + off + uint64_t(int64_t(int32_t(w << 6) >> 6) * 4));
+                    auto own = img.find(off);
+                    for (uint32_t w : ws) {
+                        if (own != img.end() && w == own->second) continue;  // the image's own word
+                        if ((w & 0x7C000000u) == 0x14000000u) {  // b, bl
+                            const uint64_t t = mm.base + off + uint64_t(int64_t(int32_t(w << 6) >> 6) * 4);
+                            if (other(t)) add_target(t);
+                        }
+                    }
                     if (auto nx = jw->second.find(off + 4); nx != jw->second.end())
                         for (uint32_t lo : ws)
-                            for (uint32_t hi : nx->second) add_target(uint64_t(lo) | uint64_t(hi) << 32);
+                            for (uint32_t hi : nx->second)
+                                if (const uint64_t t = uint64_t(lo) | uint64_t(hi) << 32; other(t)) add_target(t);
                 }
             }
         }

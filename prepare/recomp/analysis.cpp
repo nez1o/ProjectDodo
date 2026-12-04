@@ -602,6 +602,30 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
         if (t0 <= a && a < text_end) entries.insert(a);
     for (uint64_t a : m.fini_array)
         if (t0 <= a && a < text_end) entries.insert(a);
+    // A module without unwind tables (a plugin of a code mod): its functions whose address the code takes with
+    // "adrp xN, page; add xN, xN, #off" (callbacks handed to a hooking library) are found by that
+    if (fdes.empty()) {
+        insns.each([&](uint64_t a, const std::string& mn, const std::string& op) {
+            if (mn != "adrp") return;
+            const std::string reg = op.substr(0, op.find(','));
+            auto page = first_imm(op);
+            if (!page) return;
+            for (uint64_t b = a + 4; b <= a + 12; b += 4) {
+                auto [mn2, op2] = insns.get(b);
+                if (mn2 != "add" || op2.rfind(reg + ", " + reg + ", #", 0) != 0) continue;
+                auto off = first_imm(op2.substr(op2.find('#') - 1));
+                if (!off) break;
+                const uint64_t t = uint64_t(*page + *off);
+                if (t0 <= t && t < text_end && !(t & 3) && insns.contains(t)) entries.insert(t);
+                break;
+            }
+        });
+    }
+    // DT_INIT / DT_FINI: the SDK's have an FDE, a plugin built without unwind tables (exlaunch's exl_module_init) none
+    for (int64_t tag : {12, 13})
+        if (auto it = m.dynamic.find(tag); it != m.dynamic.end() && t0 <= it->second && it->second < text_end &&
+                                           insns.contains(it->second))
+            entries.insert(it->second);
     for (const Reloc& r : m.relocs)
         if (r.type == R_AARCH64_RELATIVE && int64_t(t0) <= r.addend && r.addend < int64_t(text_end) &&
             insns.contains(uint64_t(r.addend)))
@@ -628,8 +652,11 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
         bool away = false;
         for (; it != m.dyn.end() && it->first == end; ++it, end += 4)
             if (auto d = an.dyn_insns.find(it->first); d != an.dyn_insns.end())
-                for (const auto& [mn, op] : d->second)
-                    if (mn == "b" || mn == "br") away = true;
+                for (const auto& [mn, op] : d->second) {
+                    if (mn == "br") away = true;
+                    if (mn == "b")
+                        if (auto t = first_imm(op); t && !(t0 <= uint64_t(*t) && uint64_t(*t) < text_end)) away = true;
+                }
         if (away && insns.contains(end)) entries.insert(end);
     }
     // A run of sites in fresh code (zeros in the image: a mod's own space for trampolines, as exlaunch's hook pool)

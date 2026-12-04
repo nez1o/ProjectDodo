@@ -216,10 +216,6 @@ RecompResult recompile(const RecompOptions& opt) {
         }
         for (auto& [a, m2] : own2) clobbers[a] |= m2;
     }
-    // a function with dynamic sites may run whatever a mod writes there: its callers keep nothing across a call to it
-    if (!m.dyn.empty())
-        for (const Function& f : an.functions)
-            if (auto it = m.dyn.lower_bound(f.start); it != m.dyn.end() && it->first < f.end) clobbers[f.start] = KEPT;
     log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {
