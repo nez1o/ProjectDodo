@@ -50,6 +50,14 @@ size_t journal_checkpoint(const char* why);
 // the game's calls routed to the hook, and the hook's call of the original to the HLE function (loader.cpp).
 void route_hooked_hle();
 
+// While one is alive on a thread, the runtime itself calls an SDK function it also implements (nvn's real_proc_slow
+// asks the driver's own nvnBootstrapLoader): a plugin's hook on it calling its original then runs the SDK's code,
+// not the runtime's HLE function, which may be what called the SDK function in the first place (and holds a lock).
+struct RuntimeCallsSdk {
+    RuntimeCallsSdk();
+    ~RuntimeCallsSdk();
+};
+
 // A call reached code that has no function (code a mod made, or found only at run time): noted in the journal, for
 // the next preparation to make a function of it.
 void note_entry(uint64_t addr);

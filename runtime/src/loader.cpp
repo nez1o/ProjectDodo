@@ -408,9 +408,14 @@ inline uint32_t cache_slot(uint64_t rel) {
     return uint32_t((uint32_t(rel >> 2) * 0x9E3779B1u) >> (32 - kCallCacheBits));
 }
 
+thread_local uint64_t t_override_target = 0;  // the address the HLE call override running now was called for
+
 [[gnu::noinline]] void call_slow(CPU& c, uint64_t t) {
     if (auto it = hle_call_overrides().find(t); it != hle_call_overrides().end()) {
+        const uint64_t prev = t_override_target;
+        t_override_target = t;
         it->second(c);
+        t_override_target = prev;
         return;
     }
     for (size_t k = 0; k < g_fast_count; k++) {
@@ -539,6 +544,32 @@ void put_env(const char* name, const std::string& value) {
 
 std::vector<LoadedModule> mod_code::loaded_modules() { return g_modules; }
 
+// The trampolines of hooks on HLE functions (mod_code::route_hooked_hle): trampoline -> the HLE function
+std::unordered_map<uint64_t, HleFn> g_hooked_originals;
+thread_local int t_runtime_calls_sdk = 0;
+mod_code::RuntimeCallsSdk::RuntimeCallsSdk() { t_runtime_calls_sdk++; }
+mod_code::RuntimeCallsSdk::~RuntimeCallsSdk() { t_runtime_calls_sdk--; }
+
+// A plugin's call of the original of a hooked HLE function: the HLE function for the game's calls; the trampoline
+// itself (the SDK's code) when the runtime is the one calling the SDK function (RuntimeCallsSdk)
+void hooked_original(CPU& c) {
+    const uint64_t t = t_override_target;
+    if (t_runtime_calls_sdk) {
+        for (size_t k = 0; k < g_fast_count; k++) {
+            const uint64_t off = t - g_fast[k].base;
+            if (off >= g_fast[k].text_size) continue;
+            if (Fn fn = fast_lookup(g_fast[k], off)) {
+                fn(c);
+                return;
+            }
+        }
+        fatal("mod code: the trampoline at %s has no function", describe(t).c_str());
+    }
+    auto it = g_hooked_originals.find(t);
+    if (it == g_hooked_originals.end()) fatal("mod code: no HLE function for the trampoline at %s", describe(t).c_str());
+    it->second(c);
+}
+
 // A plugin that hooked an SDK function the runtime implements itself (HLE): the game reaches the HLE function through
 // its relocations, never the SDK's code the hook is written into. So the hook's target gets those calls, and its way
 // back to the original (the trampoline, which would run the SDK's own code) runs the HLE function instead.
@@ -597,7 +628,10 @@ void mod_code::route_hooked_hle() {
             }
         }
         for (uint64_t slot : list) *reinterpret_cast<uint64_t*>(slot) = x;
-        if (tramp) hle_call_overrides()[tramp] = hle_lookup(name.c_str());
+        if (tramp) {
+            g_hooked_originals[tramp] = hle_lookup(name.c_str());
+            hle_call_overrides()[tramp] = hooked_original;
+        }
         log("mod code: %s hooked by %s: the game's %zu calls go to %s, its original %s", name.c_str(), pl->info->name,
             list.size(), describe(x).c_str(), tramp ? ("(the trampoline at " + describe(tramp) + ") runs the HLE").c_str()
                                                      : "has no trampoline found");

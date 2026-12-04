@@ -18,6 +18,7 @@
 #include <string>
 
 #include "nvn.h"
+#include "../mod_code.h"
 #include "platform.h"
 
 namespace nx {
@@ -204,6 +205,7 @@ uint64_t real_proc_slow(CPU& c, const char* name) {
     if (loader && len < 0x1000) {
         std::lock_guard lk(lock);  // one scratch buffer
         std::memcpy(reinterpret_cast<void*>(scratch), name, len + 1);
+        mod_code::RuntimeCallsSdk sdk;  // a plugin's hook on the driver's loader: its original is the driver's
         real = guest_call(c, loader, {scratch});
         cache[name] = real;
     }
