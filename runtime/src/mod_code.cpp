@@ -20,16 +20,104 @@
 #if defined(__linux__)
 #include <sys/mman.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #endif
 
 namespace nx::mod_code {
 
 namespace {
 
+// ---- shared memory: module memory that can be viewed a second time elsewhere --------------------------------------
+// Linux: a memfd per module, views mmap'ed over the reservations. Windows: a pagefile-backed section per module, views
+// mapped into placeholders (VirtualAlloc2 / MapViewOfFile3 / UnmapViewOfFile2, Windows 10 1803 and newer, looked up at
+// run time): the module range and the window are placeholders while plugins are loaded.
+#if defined(__linux__)
+using Shared = int;
+constexpr Shared kNoShared = -1;
+bool shared_supported() { return true; }
+bool shared_placeholder(uint64_t addr, uint64_t size, bool replace) {
+    (void)replace;  // mmap MAP_FIXED takes over whatever reservation is there
+    return plat::reserve(addr, size) || replace;
+}
+Shared shared_create(const char* name, uint64_t size) {
+    int fd = memfd_create(name, MFD_CLOEXEC);
+    if (fd >= 0 && ftruncate(fd, off_t(size)) != 0) close(fd), fd = -1;
+    return fd;
+}
+bool shared_map(Shared h, uint64_t off, uint64_t addr, uint64_t size) {
+    return mmap(reinterpret_cast<void*>(addr), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, h, off_t(off)) !=
+           MAP_FAILED;
+}
+void shared_unmap(uint64_t addr, uint64_t size) {
+    mmap(reinterpret_cast<void*>(addr), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+}
+#elif defined(_WIN32)
+#ifndef MEM_RESERVE_PLACEHOLDER
+#define MEM_RESERVE_PLACEHOLDER 0x00040000
+#endif
+#ifndef MEM_REPLACE_PLACEHOLDER
+#define MEM_REPLACE_PLACEHOLDER 0x00004000
+#endif
+#ifndef MEM_PRESERVE_PLACEHOLDER
+#define MEM_PRESERVE_PLACEHOLDER 0x00000002
+#endif
+using Shared = HANDLE;
+const Shared kNoShared = nullptr;
+using VirtualAlloc2Fn = PVOID(WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, void*, ULONG);
+using MapViewOfFile3Fn = PVOID(WINAPI*)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T, ULONG, ULONG, void*, ULONG);
+using UnmapViewOfFile2Fn = BOOL(WINAPI*)(HANDLE, PVOID, ULONG);
+struct WinApi {
+    VirtualAlloc2Fn alloc2 = nullptr;
+    MapViewOfFile3Fn map3 = nullptr;
+    UnmapViewOfFile2Fn unmap2 = nullptr;
+    WinApi() {
+        if (HMODULE k = GetModuleHandleW(L"kernelbase.dll")) {
+            alloc2 = reinterpret_cast<VirtualAlloc2Fn>(reinterpret_cast<void*>(GetProcAddress(k, "VirtualAlloc2")));
+            map3 = reinterpret_cast<MapViewOfFile3Fn>(reinterpret_cast<void*>(GetProcAddress(k, "MapViewOfFile3")));
+            unmap2 = reinterpret_cast<UnmapViewOfFile2Fn>(reinterpret_cast<void*>(GetProcAddress(k, "UnmapViewOfFile2")));
+        }
+    }
+};
+const WinApi& win() {
+    static WinApi w;
+    return w;
+}
+bool shared_supported() { return win().alloc2 && win().map3 && win().unmap2; }
+// [addr, addr + size) as one placeholder; replace: a reservation made there before (memory_init's) goes first
+bool shared_placeholder(uint64_t addr, uint64_t size, bool replace) {
+    if (!shared_supported()) return false;
+    if (replace) VirtualFree(reinterpret_cast<void*>(addr), 0, MEM_RELEASE);
+    return win().alloc2(GetCurrentProcess(), reinterpret_cast<void*>(addr), size, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
+                        PAGE_NOACCESS, nullptr, 0) == reinterpret_cast<void*>(addr);
+}
+Shared shared_create(const char*, uint64_t size) {
+    return CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, DWORD(size >> 32), DWORD(size),
+                              nullptr);
+}
+bool shared_map(Shared h, uint64_t off, uint64_t addr, uint64_t size) {
+    // the placeholder split so that the view's range is one (fails, harmlessly, when it is one already)
+    VirtualFree(reinterpret_cast<void*>(addr), size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+    return win().map3(h, GetCurrentProcess(), reinterpret_cast<void*>(addr), off, size, MEM_REPLACE_PLACEHOLDER,
+                      PAGE_READWRITE, nullptr, 0) == reinterpret_cast<void*>(addr);
+}
+void shared_unmap(uint64_t addr, uint64_t) {
+    win().unmap2(GetCurrentProcess(), reinterpret_cast<void*>(addr), MEM_PRESERVE_PLACEHOLDER);  // a placeholder again
+}
+#else
+using Shared = int;
+constexpr Shared kNoShared = -1;
+bool shared_supported() { return false; }
+bool shared_placeholder(uint64_t, uint64_t, bool) { return false; }
+Shared shared_create(const char*, uint64_t) { return kNoShared; }
+bool shared_map(Shared, uint64_t, uint64_t, uint64_t) { return false; }
+void shared_unmap(uint64_t, uint64_t) {}
+#endif
+
 struct Region {
     std::string name;
     uint64_t base = 0, size = 0;
-    int fd = -1;
+    Shared h = kNoShared;
 };
 
 struct View {
@@ -40,6 +128,7 @@ std::mutex g_lock;
 std::vector<Region> g_regions;
 std::vector<View> g_views;
 bool g_plugins = false;
+bool g_shared_modules = false;  // the module range can hold shared views (prepare_for_plugins)
 size_t g_maps = 0;
 
 // The rtld stand-in, just below main: a header ("b +8", MOD0's offset), MOD0, an empty .dynamic. Three pages: code,
@@ -73,27 +162,27 @@ void read_set(const std::string& path, std::set<Key>& out) {
 }  // namespace
 
 bool commit_module(const char* name, uint64_t base, uint64_t size) {
-#if defined(__linux__)
-    if (g_plugins) {
-        int fd = memfd_create(name, MFD_CLOEXEC);
-        if (fd >= 0 && ftruncate(fd, off_t(size)) == 0) {
-            void* p = mmap(reinterpret_cast<void*>(base), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
-            if (p != MAP_FAILED) {
-                std::lock_guard lk(g_lock);
-                g_regions.push_back({name, base, size, fd});
-                return true;
-            }
+    if (g_plugins && g_shared_modules) {
+        Shared h = shared_create(name, size);
+        if (h != kNoShared && shared_map(h, 0, base, size)) {
+            std::lock_guard lk(g_lock);
+            g_regions.push_back({name, base, size, h});
+            return true;
         }
-        if (fd >= 0) close(fd);
         log("mod code: %s cannot be a shared mapping: code mods cannot change it", name);
     }
-#else
-    (void)name;
-#endif
     return commit(base, size);
 }
 
 bool plugins_loaded() { return g_plugins; }
+
+VmInfo query_for(uint64_t pc, uint64_t addr, VmInfo v) {
+    if (!g_plugins || v.state != kMemFree || (addr >= kWindowBase && addr < kWindowBase + kWindowSize)) return v;
+    const LoadedModule* m = module_at(pc);
+    if (m && std::strncmp(m->info->name, "subsdk", 6) == 0 && std::strcmp(m->info->name, "subsdk0") != 0)
+        v.state = kMemInaccessible;  // a plugin picks addresses for its views: only the window is offered
+    return v;
+}
 
 uint64_t rtld_symbol(const char* name) {
     const uint64_t data = kRtldBase + 0x2000;
@@ -104,8 +193,10 @@ uint64_t rtld_symbol(const char* name) {
 
 void prepare_for_plugins() {
     g_plugins = true;
-    // the free window
-    if (plat::reserve(kWindowBase, kWindowSize)) vm_set(kWindowBase, kWindowSize, kMemFree, 0);
+    // the module range (reserved by memory_init) where shared module memory goes, and the free window for views
+    g_shared_modules = shared_supported() && shared_placeholder(kModuleBase, 0x20000000, true);
+    if (!g_shared_modules) log("mod code: module memory cannot be shared here: code mods that write code will not work");
+    if (shared_placeholder(kWindowBase, kWindowSize, false)) vm_set(kWindowBase, kWindowSize, kMemFree, 0);
     else log("mod code: the window for code views at %llx is in use", (unsigned long long)kWindowBase);
     // the rtld stand-in
     if (!plat::reserve(kRtldBase, 0x10000) || !commit(kRtldBase, 0x3000)) {
@@ -145,13 +236,15 @@ void align_module_vm() {
 }
 
 uint32_t map_process_memory(uint64_t dst, uint64_t src, uint64_t size) {
-#if defined(__linux__)
+    {
     std::lock_guard lk(g_lock);
     for (const Region& r : g_regions) {
         if (src < r.base || src + size > r.base + r.size) continue;
-        void* p = mmap(reinterpret_cast<void*>(dst), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, r.fd,
-                       off_t(src - r.base));
-        if (p == MAP_FAILED) {
+        if (dst < kWindowBase || dst + size > kWindowBase + kWindowSize) {  // only the window holds views (query_for)
+            log("mod code: a view at %llx is outside the window for views", (unsigned long long)dst);
+            return 0xD401;
+        }
+        if (!shared_map(r.h, src - r.base, dst, size)) {
             log("mod code: cannot map %llx (+%llx) of %s at %llx", (unsigned long long)src, (unsigned long long)size,
                 r.name.c_str(), (unsigned long long)dst);
             return 0xD401;
@@ -163,7 +256,7 @@ uint32_t map_process_memory(uint64_t dst, uint64_t src, uint64_t size) {
                 (unsigned long long)(src - r.base), (unsigned long long)size, (unsigned long long)dst);
         return 0;
     }
-#endif
+    }
     log("mod code: svcMapProcessMemory of %llx (+%llx): not module memory", (unsigned long long)src,
         (unsigned long long)size);
     return 0xD401;
@@ -171,16 +264,16 @@ uint32_t map_process_memory(uint64_t dst, uint64_t src, uint64_t size) {
 
 uint32_t unmap_process_memory(uint64_t dst, uint64_t src, uint64_t size) {
     (void)src;
-#if defined(__linux__)
+    {
     std::lock_guard lk(g_lock);
     for (size_t k = 0; k < g_views.size(); k++) {
         if (g_views[k].dst != dst) continue;
-        mmap(reinterpret_cast<void*>(dst), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        shared_unmap(dst, size);
         vm_set(dst, size, kMemFree, 0);
         g_views.erase(g_views.begin() + std::ptrdiff_t(k));
         return 0;
     }
-#endif
+    }
     log("mod code: svcUnmapProcessMemory of %llx: no such view", (unsigned long long)dst);
     return 0xD401;
 }

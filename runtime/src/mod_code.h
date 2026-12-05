@@ -28,6 +28,10 @@ bool commit_module(const char* name, uint64_t base, uint64_t size);
 void prepare_for_plugins();
 bool plugins_loaded();
 
+// svcQueryMemory as a plugin sees it: free memory only in the window for views (a plugin picks the address of its views
+// at random among free memory, and only the window can hold them on every platform). Anyone else: v as it is.
+VmInfo query_for(uint64_t pc, uint64_t addr, VmInfo v);
+
 // rtld's own data a plugin may import (nn::ro::detail::g_pAutoLoadList, g_LookupGlobalManualFunctionPointer): in the
 // rtld stand-in, an empty list and no function. 0 for any other name.
 uint64_t rtld_symbol(const char* name);

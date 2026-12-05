@@ -516,7 +516,7 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
             break;
         }
         case 0x06: {  // QueryMemory(meminfo*, pageinfo*, addr)
-            write_meminfo(c.x[0], vm_query(c.x[2]));
+            write_meminfo(c.x[0], mod_code::query_for(pc, c.x[2], vm_query(c.x[2])));
             c.x[1] = 0;
             break;
         }
