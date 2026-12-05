@@ -98,6 +98,108 @@ void CopyTextureToBuffer(CPU& c) {
     record(c.x[0], cmd, &info, sizeof info);
 }
 
+// A buffer copy to or from a resized screen target (nvn_ultrawide.cpp): the guest's region and texels are the game's
+// size. Staged through an image of the region's game size, blitted to or from the region scaled to the image's.
+// ExeFS mods draw this way (the Island Editor's panel, its fading note read back and blended on the CPU). False:
+// not done (a block format, a 3D or layered region), copied unscaled as before.
+bool scaled_buffer_copy(VkCommandBuffer cb, const Texture& t, GpuImage& dst, const BufferCopyInfo& info, bool to_buffer,
+                        const uint8_t* guest) {
+    if (dst.aspect != VK_IMAGE_ASPECT_COLOR_BIT || compressed(dst.format) || dst.view_type == VK_IMAGE_VIEW_TYPE_3D)
+        return false;
+    uint32_t bw = 1, bh = 1, bytes = 0;
+    format_block(t.format, bw, bh, bytes);
+    if (!bytes || bw != 1 || bh != 1 || vk_block_bytes(dst.format) != bytes) return false;
+    if (std::max(info.region.depth, 1) != 1 || info.view.base_level != 0) return false;
+    int32_t x = info.region.x, y = info.region.y;
+    const int32_t w = std::max(info.region.width, 1), h = std::max(info.region.height, 1);
+    // Inside the game's size of the target.
+    const int64_t gw = std::llround(double(dst.width) / dst.sx), gh = std::llround(double(dst.height) / dst.sy);
+    if (x < 0 || y < 0 || x + int64_t(w) > gw || y + int64_t(h) > gh) return false;
+    int32_t ix = x, iy = y, iw = w, ih = h;  // the region in the image
+    uw_span(ix, iw, dst.width, dst.sx);
+    uw_span(iy, ih, dst.height, dst.sy);
+    iw = std::max(iw, 1), ih = std::max(ih, 1);
+    if (ix >= int32_t(dst.width) || iy >= int32_t(dst.height)) return true;  // scaled to nothing: done
+    iw = std::min(iw, int32_t(dst.width) - ix), ih = std::min(ih, int32_t(dst.height) - iy);
+    VkFormatProperties fp{};
+    p_vkGetPhysicalDeviceFormatProperties(vk_physical(), dst.format, &fp);
+    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    if ((fp.optimalTilingFeatures & need) != need) return false;
+    const bool linear = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+
+    VkDevice d = vk_device();
+    auto tmp = std::make_shared<GpuImage>();
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = dst.format;
+    ci.extent = {uint32_t(w), uint32_t(h), 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (p_vkCreateImage(d, &ci, nullptr, &tmp->image) != VK_SUCCESS) return false;
+    VkMemoryRequirements req{};
+    p_vkGetImageMemoryRequirements(d, tmp->image, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (p_vkAllocateMemory(d, &ai, nullptr, &tmp->memory) != VK_SUCCESS) {
+        p_vkDestroyImage(d, tmp->image, nullptr);
+        tmp->image = VK_NULL_HANDLE;
+        return false;
+    }
+    p_vkBindImageMemory(d, tmp->image, tmp->memory, 0);
+    tmp->format = dst.format, tmp->width = uint32_t(w), tmp->height = uint32_t(h);
+
+    const uint32_t layer = std::min<uint32_t>(uint32_t(std::max(info.region.z, 0)) + info.view.min_layer, dst.layers - 1);
+    const uint64_t size = uint64_t(w) * uint64_t(h) * bytes;
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageExtent = {uint32_t(w), uint32_t(h), 1};
+    VkImageBlit b{};
+    VkImageSubresourceLayers whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, region{VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
+    const VkOffset3D t0{0, 0, 0}, t1{w, h, 1}, d0{ix, iy, 0}, d1{ix + iw, iy + ih, 1};
+    if (to_buffer) {
+        transition(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        transition(cb, *tmp, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        b.srcSubresource = region, b.srcOffsets[0] = d0, b.srcOffsets[1] = d1;
+        b.dstSubresource = whole, b.dstOffsets[0] = t0, b.dstOffsets[1] = t1;
+        p_vkCmdBlitImage(cb, dst.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tmp->image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        transition(cb, *tmp, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        Upload u = upload_alloc(size, 256);
+        r.bufferOffset = u.offset;
+        p_vkCmdCopyImageToBuffer(cb, tmp->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, u.buffer, 1, &r);
+        VkBufferMemoryBarrier mb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        mb.srcQueueFamilyIndex = mb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        mb.buffer = u.buffer, mb.offset = u.offset, mb.size = size;
+        p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &mb, 0,
+                               nullptr);
+        replay::separate_write_backs().push_back({u.ptr, const_cast<uint8_t*>(guest), size, nullptr});
+    } else {
+        Upload u = upload(guest, size, 16);
+        r.bufferOffset = u.offset;
+        transition(cb, *tmp, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        p_vkCmdCopyBufferToImage(cb, u.buffer, tmp->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+        transition(cb, *tmp, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        transition(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        b.srcSubresource = whole, b.srcOffsets[0] = t0, b.srcOffsets[1] = t1;
+        b.dstSubresource = region, b.dstOffsets[0] = d0, b.dstOffsets[1] = d1;
+        p_vkCmdBlitImage(cb, tmp->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        dst.rendered = true;
+    }
+    retire_image(std::move(tmp));
+    static uint64_t n = 0;
+    if (++n == 1 || n % 1000 == 0)
+        log("nvn: %llu buffer copies %s resized screen targets, scaled (this one %dx%d at %d,%d -> %dx%d at %d,%d)",
+            (unsigned long long)n, to_buffer ? "from" : "to", w, h, x, y, iw, ih, ix, iy);
+    return true;
+}
+
 }  // namespace
 
 void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
@@ -108,9 +210,12 @@ void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     const uint64_t texture = to_buffer ? c.a[0] : c.a[1], address = to_buffer ? c.a[1] : c.a[0];
     Texture* t = get<Texture>(texture);
     const uint8_t* src = replay::guest_bytes(address);  // the buffer side, either way
-    if (!to_buffer && t && t->uw) {
+    if (!to_buffer && t && t->uw && !(t->flags & 1) && !(t->image && t->image->rendered)) {
         // A texture populated by CPU buffer upload (such as movie NV12 Luma/Chroma planes) holds native base_w x base_h
         // texels in the guest buffer; keep the texture at its native dimensions so sampling covers the full image.
+        // Not a window texture (flags & 1) or another target the GPU drew already: a mod painting into the frame
+        // before its present (the Island Editor's panel) turned that one window texture game-sized, its picture
+        // lost, the frame drawn at another scale than the other two; such copies are scaled below instead.
         keep_game_size(*t);
     }
     GpuImage* dst = t && src ? ensure_contents(cb, texture) : nullptr;
@@ -122,6 +227,7 @@ void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     };
     if (!dst) return skip(src ? "no image" : "source not in a pool");
     if (dst->uw && (dst->sx != 1.0f || dst->sy != 1.0f)) {  // a resized screen target: the guest region is the game's
+        if (scaled_buffer_copy(cb, *t, *dst, info, to_buffer, src)) return;
         static int logged = 0;
         if (logged++ < 4)
             log("nvn: buffer copy %s resized screen target %llx (%ux%u, scale %.3f x %.3f): region not scaled",
