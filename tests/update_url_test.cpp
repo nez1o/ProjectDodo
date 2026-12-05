@@ -13,14 +13,15 @@ static void expect(bool want, const char* url, const char* path = "") {
 
 int main() {
     const char* dl = "releases/download/";
-    // both names of the repository: the release's page and its files
-    expect(true, "https://github.com/Nycolazs/ACNHRecomp/releases/tag/v0.12.0");
-    expect(true, "https://github.com/Nycolazs/ProjectDodo/releases/tag/v0.12.0");
-    expect(true, "https://github.com/Nycolazs/ACNHRecomp/releases/download/v0.12.0/ACNHRecomp-v0.12.0-linux-x64.tar.gz", dl);
-    expect(true, "https://github.com/Nycolazs/ProjectDodo/releases/download/v0.12.0/ACNHRecomp-v0.12.0-linux-x64.tar.gz", dl);
+    // this build's repository (the fork with ExeFS mods): the release's page and its files
+    expect(true, "https://github.com/nez1o/ProjectDodo/releases/tag/v0.12.1-mods");
+    expect(true, "https://github.com/nez1o/ProjectDodo/releases/download/v0.12.1-mods/ACNHRecomp-v0.12.1-mods-linux-x64.tar.gz", dl);
+    // the official repository's releases cannot load ExeFS mods: never an update of this build
+    expect(false, "https://github.com/Nycolazs/ACNHRecomp/releases/tag/v0.12.0");
+    expect(false, "https://github.com/Nycolazs/ProjectDodo/releases/download/v0.12.0/ACNHRecomp-v0.12.0-linux-x64.tar.gz", dl);
     // a page is not a release's file
-    expect(false, "https://github.com/Nycolazs/ProjectDodo/releases/tag/v0.12.0", dl);
-    expect(false, "https://github.com/Nycolazs/ACNHRecomp/releases/download", dl);
+    expect(false, "https://github.com/nez1o/ProjectDodo/releases/tag/v0.12.1-mods", dl);
+    expect(false, "https://github.com/nez1o/ProjectDodo/releases/download", dl);
     for (const char* path : {"", dl}) {
         expect(false, "", path);
         // other owners and repositories, look-alikes, another case

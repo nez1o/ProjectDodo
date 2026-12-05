@@ -339,7 +339,7 @@ void update_check_start() {
         std::string json;
         if (!dir.empty() && curl_ok({"--connect-timeout", "10", "--max-time", "20", "-H",
                     "Accept: application/vnd.github+json", "-A", "ACNHRecomp-launcher", "-o", s8(out),
-                    "https://api.github.com/repos/Nycolazs/ACNHRecomp/releases/latest"}))
+                    "https://api.github.com/repos/nez1o/ProjectDodo/releases/latest"}))
             json = read_all(out);
         if (!dir.empty()) fs::remove_all(dir, ec);
         std::string tag = json_string(json, "tag_name"), url = json_string(json, "html_url");
@@ -351,7 +351,7 @@ void update_check_start() {
         g_update.done = true;
         g_update.available = newer;
         g_update.version = tag;
-        g_update.url = is_project_url(url) ? url : "https://github.com/Nycolazs/ACNHRecomp/releases/latest";
+        g_update.url = is_project_url(url) ? url : "https://github.com/nez1o/ProjectDodo/releases/latest";
         // The package for this computer, with GitHub's digest of it ("sha256:<hex>"): without both, no update in place.
         const size_t at = newer ? json.find("\"" + package_name(tag) + "\"") : std::string::npos;
         const std::string asset = json_string_after(json, at, "browser_download_url");
