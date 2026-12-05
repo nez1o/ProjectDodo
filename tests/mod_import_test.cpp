@@ -1,6 +1,7 @@
 // The launcher's mod import (runtime/src/mod_manager.cpp) on the layouts mods come in: a plain romfs/, Atmosphere's
 // atmosphere/contents/<title id>/romfs (three folders deep) with NookKit's runtime beside it, a bare NookKit/ folder,
-// loose NookKit .json patches (a folder, one file, a zip), each as a folder and as a zip.
+// loose NookKit .json patches (a folder, one file, a zip), ExeFS mods (an exefs/ beside romfs/ or alone, loose IPS
+// patches), each as a folder and as a zip.
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -86,6 +87,13 @@ static bool has(const fs::path& data, const Result& r, const std::string& rel) {
     return fs::is_regular_file(data / "mods" / r.id / "romfs" / rel);
 }
 
+static bool has_exefs(const fs::path& data, const Result& r, const std::string& rel) {
+    return fs::is_regular_file(data / "mods" / r.id / "exefs" / rel);
+}
+
+static const char* kIps = "PATCHEOF";  // an empty IPS patch
+static const char* kBuildIpsName = "FF1D1C05670DB6021C85B624A710B96300000000.ips";
+
 int main() {
     fs::path root = fs::temp_directory_path() / "nx_mod_import_test";
     fs::remove_all(root);
@@ -105,13 +113,29 @@ int main() {
     put(atmo / "exefs" / "subsdk9", "skyline");
     r = import(data, in / "nkmod");
     CHECK(r.ok && r.id == "nkmod" && has(data, r, "NookKit/Message/version.json") && !r.exefs);
+    CHECK(!fs::exists(data / "mods" / r.id / "exefs"));  // NookKit's own runtime: applied by Dodo itself, left out
 
-    // The same with another plugin: a code mod, warned about.
+    // The same with another plugin: a code mod, its exefs/ imported beside the romfs/.
     put(in / "codemod" / "atmosphere" / "contents" / "01006F8002326000" / "romfs" / "NookKit" / "Bcsv" / "a.json", kBcsv);
     put(in / "codemod" / "atmosphere" / "contents" / "01006F8002326000" / "romfs" / "skyline" / "plugins" / "libother.nro", "nro");
     put(in / "codemod" / "atmosphere" / "contents" / "01006F8002326000" / "exefs" / "subsdk9", "skyline");
     r = import(data, in / "codemod");
-    CHECK(r.ok && r.exefs);
+    CHECK(r.ok && !r.exefs && has_exefs(data, r, "subsdk9"));
+
+    // An ExeFS mod alone, as an emulator's mod folder has it; loose IPS patches (Atmosphere's exefs_patches/<name>/).
+    put(in / "patchmod" / "exefs" / kBuildIpsName, kIps);
+    put(in / "patchmod" / "exefs" / "subsdk8", "plugin");
+    r = import(data, in / "patchmod");
+    CHECK(r.ok && r.id == "patchmod" && !r.exefs && has_exefs(data, r, kBuildIpsName) && has_exefs(data, r, "subsdk8"));
+    put(in / "PlaceAnywhere" / kBuildIpsName, kIps);
+    r = import(data, in / "PlaceAnywhere");
+    CHECK(r.ok && r.id == "PlaceAnywhere" && !r.exefs && has_exefs(data, r, kBuildIpsName));
+
+    // Code beside the romfs/ that Dodo does not load (Skyline's own layout): left out, and said so.
+    put(in / "skymod" / "romfs" / "Bcsv" / "ItemKind.bcsv", "k");
+    put(in / "skymod" / "skyline" / "plugins" / "libx.nro", "nro");
+    r = import(data, in / "skymod");
+    CHECK(r.ok && r.exefs && has(data, r, "Bcsv/ItemKind.bcsv") && !fs::exists(data / "mods" / r.id / "exefs"));
 
     // A bare NookKit/ folder.
     put(in / "bare" / "NookKit" / "Bcsv" / "rows.json", kBcsv);
@@ -139,7 +163,16 @@ int main() {
                            {"atmosphere/contents/01006F8002326000/romfs/skyline/plugins/libnookkit_core.nro", "nro"},
                            {"atmosphere/contents/01006F8002326000/exefs/subsdk9", "skyline"}});
     r = import(data, in / "zatmo.zip");
-    CHECK(r.ok && r.id == "zatmo" && has(data, r, "NookKit/Pack/p.json") && !r.exefs);
+    CHECK(r.ok && r.id == "zatmo" && has(data, r, "NookKit/Pack/p.json") && !r.exefs && !fs::exists(data / "mods" / r.id / "exefs"));
+    // An emulator's mod folder zipped: its romfs/ and its exefs/; an ExeFS mod alone.
+    zip(in / "zcode.zip", {{"Island/romfs/Bcsv/ItemParam.bcsv", "p"}, {"Island/exefs/main.npdm", "npdm"},
+                           {"Island/exefs/subsdk8", "plugin"}});
+    r = import(data, in / "zcode.zip");
+    CHECK(r.ok && r.id == "zcode" && !r.exefs && has(data, r, "Bcsv/ItemParam.bcsv") && has_exefs(data, r, "subsdk8") &&
+          has_exefs(data, r, "main.npdm"));
+    zip(in / "zpatch.zip", {{"zp/exefs/" + std::string(kBuildIpsName), kIps}});
+    r = import(data, in / "zpatch.zip");
+    CHECK(r.ok && r.id == "zpatch" && !r.exefs && has_exefs(data, r, kBuildIpsName));
     zip(in / "zbare.zip", {{"wrap/NookKit/Message/m.json", kMessage}});
     r = import(data, in / "zbare.zip");
     CHECK(r.ok && has(data, r, "NookKit/Message/m.json"));
@@ -149,17 +182,23 @@ int main() {
     zip(in / "zempty.zip", {{"readme.txt", "hi"}});
     CHECK(!import(data, in / "zempty.zip").ok);
 
-    // The kinds the launcher shows as chips: RomFS files, NookKit patches, ExeFS the pack had (kept after import).
+    // The kinds the launcher shows as chips: RomFS files, NookKit patches, ExeFS (listed without a romfs/ too), and the
+    // ExeFS a pack had that its import left out.
     auto info = [&](const std::string& id) {
         for (auto& m : nx::mod_manager::list_mods(data.string()))
             if (m.id == id) return m;
         return nx::mod_manager::ModInfo{};
     };
     auto plain = info("plain"), nk = info("nkmod"), code = info("codemod"), loose = info("loose");
-    CHECK(plain.has_romfs && !plain.has_nookkit && !plain.has_exefs);
-    CHECK(!nk.has_romfs && nk.has_nookkit && !nk.has_exefs);  // NookKit's own plugin is neither
-    CHECK(code.has_exefs && code.has_nookkit);
+    CHECK(plain.has_romfs && !plain.has_nookkit && !plain.has_exefs && !plain.exefs_not_imported);
+    CHECK(!nk.has_romfs && nk.has_nookkit && !nk.has_exefs && !nk.exefs_not_imported);  // NookKit's own plugin is neither
+    CHECK(code.has_exefs && code.has_nookkit && !code.exefs_not_imported);
     CHECK(!loose.has_romfs && loose.has_nookkit);
+    auto patchmod = info("patchmod"), zpatch = info("zpatch"), sky = info("skymod");
+    CHECK(patchmod.id == "patchmod" && patchmod.has_exefs && !patchmod.has_romfs && patchmod.enabled);
+    CHECK(zpatch.id == "zpatch" && zpatch.has_exefs && !zpatch.has_romfs);
+    CHECK(info("PlaceAnywhere").has_exefs);
+    CHECK(sky.has_romfs && !sky.has_exefs && sky.exefs_not_imported);
 
     // Rename: the folder moves, the mod keeps its place in game.mods; taken names and bundled mods refused.
     auto order = [&] {

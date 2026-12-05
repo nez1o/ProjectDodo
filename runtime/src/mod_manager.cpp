@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -70,9 +71,20 @@ bool ieq_exefs(const std::string& name) {
     return l == "exefs" || l == "exefs_patches";
 }
 
+// The folder prepare/exefs_mods.h loads a mod's patches and plugins from: <mod>/exefs/ (no exefs_patches/ tree)
+bool ieq_exefs_dir(const std::string& name) { return lower(name) == "exefs"; }
+
+// IPS / IPS32 and IPSwitch text patches, as Atmosphere's exefs_patches/<name>/ or an emulator's exefs/ hold them
+bool is_patch_file(const std::string& name) {
+    const std::string l = lower(name);
+    auto ends = [&](const char* ext) { const size_t n = std::strlen(ext); return l.size() > n && l.compare(l.size() - n, n, ext) == 0; };
+    return ends(".ips") || ends(".pchtxt");
+}
+
 bool ieq_nookkit(const std::string& name) { return lower(name) == "nookkit"; }
 
-// Left in an imported mod's folder when its pack had ExeFS code, which is not imported: listed as such after.
+// Left in an imported mod's folder when its pack had ExeFS code the import left out (before ExeFS mods were
+// supported, all of it): listed as such after.
 constexpr const char* kExefsMark = "exefs-not-imported.txt";
 
 // Wrapper folders allowed above a mod's romfs/: atmosphere/contents/<title id>/romfs is three.
@@ -239,6 +251,14 @@ fs::path find_child(const fs::path& dir, bool (*named)(const std::string&)) {
 }
 
 fs::path find_romfs_child(const fs::path& dir) { return find_child(dir, ieq_romfs); }
+
+bool dir_has_files(const fs::path& dir) {
+    std::error_code ec;
+    if (dir.empty() || !fs::is_directory(dir, ec)) return false;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_regular_file(ec)) return true;
+    return false;
+}
 
 bool dir_has_exefs(const fs::path& dir) {
     std::error_code ec;
@@ -592,13 +612,15 @@ bool import_from_folder(const std::string& data_root, const fs::path& src, std::
     Found romfs = find_named_root(src, ieq_romfs, &found, &pack);
     if (romfs == Found::Several) return set_err(error, "several romfs/ folders found; pick one mod folder"), false;
     if (romfs == Found::One) {
-        if (had_exefs) *had_exefs = dir_has_exefs(pack) && !exefs_is_nookkit(files_under(pack));
+        // NookKit's own runtime (Skyline) is left out: the runtime applies NookKit's patches itself
+        const bool nookkit_runtime = exefs_is_nookkit(files_under(pack));
         std::string want = stem_of(pack);
         // atmosphere/contents/<title id>/romfs: named after the folder picked, not the title id
         bool title_id = want.size() == 16 && std::all_of(want.begin(), want.end(), [](char c) { return std::isxdigit(uint8_t(c)); });
         if (ieq_romfs(want) || pack.empty() || title_id) want = stem_of(src);
         // its exefs/ too, beside the romfs/ as an emulator's mod folder has it (prepare/exefs_mods.h loads it)
-        const fs::path exefs = find_child(pack, ieq_exefs);
+        const fs::path exefs = nookkit_runtime ? fs::path() : find_child(pack, ieq_exefs_dir);
+        if (had_exefs) *had_exefs = exefs.empty() && !nookkit_runtime && dir_has_exefs(pack);
         return install_staged(data_root, want, out_id, error, [&](const fs::path& staging) {
             return copy_tree(found, staging / "romfs", error) && (exefs.empty() || copy_tree(exefs, staging / "exefs", error));
         });
@@ -606,7 +628,7 @@ bool import_from_folder(const std::string& data_root, const fs::path& src, std::
     // An ExeFS mod alone (IPS / pchtxt patches, a plugin module): its exefs/ folder
     {
         fs::path ex, expack;
-        Found exefs = find_named_root(src, ieq_exefs, &ex, &expack);
+        Found exefs = find_named_root(src, ieq_exefs_dir, &ex, &expack);
         if (exefs == Found::Several) return set_err(error, "several exefs/ folders found; pick one mod folder"), false;
         if (exefs == Found::One && !exefs_is_nookkit(files_under(ex))) {
             std::string want = stem_of(expack);
@@ -622,12 +644,26 @@ bool import_from_folder(const std::string& data_root, const fs::path& src, std::
         return install_staged(data_root, stem_of(pack.empty() ? src : pack), out_id, error, [&](const fs::path& staging) {
             return copy_tree(found, staging / "romfs" / "NookKit", error);
         });
-    std::vector<std::pair<std::string, std::string>> jsons;
     std::error_code ec;
+    // Loose IPS / pchtxt patches (the folder of one of Atmosphere's exefs_patches/<name>/): its patches as exefs/
+    std::vector<fs::path> patches;
+    for (fs::directory_iterator it(src, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_regular_file(ec) && is_patch_file(path_utf8(it->path().filename()))) patches.push_back(it->path());
+    ec.clear();
+    if (!patches.empty())
+        return install_staged(data_root, stem_of(src), out_id, error, [&](const fs::path& staging) {
+            std::error_code cec;
+            fs::create_directories(staging / "exefs", cec);
+            for (const fs::path& p : patches)
+                if (!fs::copy_file(p, staging / "exefs" / p.filename(), fs::copy_options::overwrite_existing, cec))
+                    return set_err(error, "cannot copy " + path_utf8(p)), false;
+            return true;
+        });
+    std::vector<std::pair<std::string, std::string>> jsons;
     for (fs::directory_iterator it(src, ec), end; !ec && it != end; it.increment(ec))
         if (it->is_regular_file(ec) && ends_with_json(path_utf8(it->path().filename())))
             jsons.emplace_back(path_utf8(it->path().filename()), read_file(it->path()));
-    if (jsons.empty()) return set_err(error, "no romfs/ folder found"), false;
+    if (jsons.empty()) return set_err(error, "no romfs/ or exefs/ folder found"), false;
     std::sort(jsons.begin(), jsons.end());
     return install_staged(data_root, stem_of(src), out_id, error,
                           [&](const fs::path& staging) { return write_loose_json(staging, jsons, error); });
@@ -642,17 +678,38 @@ bool import_from_zip(const std::string& data_root, const fs::path& zip, std::str
     Found romfs = zip_find_prefix(entries, ieq_romfs, &prefix);
     if (romfs == Found::Several) return set_err(error, "several romfs/ folders in the zip; it must hold one mod"), false;
     if (romfs == Found::One) {
-        if (had_exefs) {
-            std::vector<std::string> files = zip_pack_files(entries, prefix);
-            *had_exefs = std::any_of(files.begin(), files.end(), [](const std::string& f) {
-                std::string top = lower(f.substr(0, f.find('/')));
-                return f.find('/') != std::string::npos && (ieq_exefs(top) || top == "skyline" || top == "atmosphere");
-            }) && !exefs_is_nookkit(files);
+        const std::vector<std::string> files = zip_pack_files(entries, prefix);
+        const bool nookkit_runtime = exefs_is_nookkit(files);  // left out, as from a folder
+        // the exefs/ beside the romfs/ (in the same pack folder), as from a folder
+        const size_t slash = prefix.size() >= 2 ? prefix.rfind('/', prefix.size() - 2) : std::string::npos;
+        const std::string pack = slash == std::string::npos ? std::string() : prefix.substr(0, slash + 1);
+        std::string exefs_prefix;
+        for (const ZipEntry& e : entries) {
+            if (nookkit_runtime || e.name.compare(0, pack.size(), pack) != 0) continue;
+            const size_t end = e.name.find('/', pack.size());
+            if (end != std::string::npos && ieq_exefs_dir(e.name.substr(pack.size(), end - pack.size()))) {
+                exefs_prefix = e.name.substr(0, end + 1);
+                break;
+            }
         }
+        if (had_exefs)
+            *had_exefs = exefs_prefix.empty() && !nookkit_runtime &&
+                         std::any_of(files.begin(), files.end(), [](const std::string& f) {
+                             std::string top = lower(f.substr(0, f.find('/')));
+                             return f.find('/') != std::string::npos && (ieq_exefs(top) || top == "skyline" || top == "atmosphere");
+                         });
         return install_staged(data_root, stem_of(zip), out_id, error, [&](const fs::path& staging) {
-            return zip_extract_prefix(zip, entries, prefix, staging / "romfs", error);
+            return zip_extract_prefix(zip, entries, prefix, staging / "romfs", error) &&
+                   (exefs_prefix.empty() || zip_extract_prefix(zip, entries, exefs_prefix, staging / "exefs", error));
         });
     }
+    // An ExeFS mod alone: its exefs/ folder
+    Found exefs = zip_find_prefix(entries, ieq_exefs_dir, &prefix);
+    if (exefs == Found::Several) return set_err(error, "several exefs/ folders in the zip; it must hold one mod"), false;
+    if (exefs == Found::One)
+        return install_staged(data_root, stem_of(zip), out_id, error, [&](const fs::path& staging) {
+            return zip_extract_prefix(zip, entries, prefix, staging / "exefs", error);
+        });
     Found nookkit = zip_find_prefix(entries, ieq_nookkit, &prefix);
     if (nookkit == Found::Several) return set_err(error, "several NookKit/ folders in the zip; it must hold one mod"), false;
     if (nookkit == Found::One)
@@ -668,7 +725,7 @@ bool import_from_zip(const std::string& data_root, const fs::path& zip, std::str
         if (!zip_read(f, e, total, plain, error)) return false;
         jsons.emplace_back(e.name.substr(e.name.rfind('/') + 1), std::move(plain));
     }
-    if (jsons.empty()) return set_err(error, "no romfs/ folder in the zip"), false;
+    if (jsons.empty()) return set_err(error, "no romfs/ or exefs/ folder in the zip"), false;
     return install_staged(data_root, stem_of(zip), out_id, error,
                           [&](const fs::path& staging) { return write_loose_json(staging, jsons, error); });
 }
@@ -689,16 +746,19 @@ std::vector<ModInfo> list_mods(const std::string& data_root) {
         std::string id = path_utf8(it->path().filename());
         if (!valid_id(id) || (id.size() > 4 && id.compare(id.size() - 4, 4, ".new") == 0)) continue;
         fs::path romfs = find_romfs_child(it->path());
-        if (romfs.empty()) continue;
+        const fs::path exefs = find_child(it->path(), ieq_exefs_dir);
+        if (romfs.empty() && exefs.empty()) continue;
         ModInfo m;
         m.id = id;
         m.enabled = enabled_set.count(id) != 0;
         m.managed = is_managed(id);
         // Bundled mods ship their ExeFS for the console; ACNHRecomp has it built in (speedfix60: the recompiled
-        // variant), so nothing of theirs is unsupported.
-        m.has_exefs = !m.managed && (dir_has_exefs(it->path()) || fs::exists(it->path() / kExefsMark, ec));
+        // variant), so theirs is not shown.
+        m.has_exefs = !m.managed && dir_has_files(exefs);
+        m.exefs_not_imported = !m.managed && !m.has_exefs && fs::exists(it->path() / kExefsMark, ec);
+        ec.clear();
         // What the RomFS holds: NookKit's patches, other files (Skyline's plugins are neither: never loaded).
-        for (fs::recursive_directory_iterator f(romfs, ec), fend; !ec && f != fend && !(m.has_romfs && m.has_nookkit);
+        for (fs::recursive_directory_iterator f(romfs, ec), fend; !romfs.empty() && !ec && f != fend && !(m.has_romfs && m.has_nookkit);
              f.increment(ec)) {
             if (!f->is_regular_file(ec)) continue;
             std::string top = lower(path_utf8(f->path().lexically_relative(romfs)));
@@ -790,8 +850,8 @@ bool import_mod(const std::string& data_root, const std::string& source_path, st
     if (!ok) return false;
     if (had_exefs && *had_exefs)
         std::ofstream(mods_root(data_root) / u8_path(id) / kExefsMark)
-            << "The pack this mod came from had ExeFS or Skyline code, which Project Dodo does not run: only its RomFS "
-               "was imported.\n";
+            << "The pack this mod came from had ExeFS or Skyline code outside an exefs/ folder, which was not imported: "
+               "Project Dodo loads a mod's romfs/ and exefs/.\n";
     if (!set_enabled(data_root, id, true, error)) return false;
     if (out_id) *out_id = id;
     return true;

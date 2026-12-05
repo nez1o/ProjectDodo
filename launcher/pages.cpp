@@ -1248,7 +1248,8 @@ void badge(const char* text, ImU32 bg, ImU32 fg, float line_h, float room) {
 }
 
 // A mod's kinds as chips under its name: RomFS (files replaced as they are), NookKit (JSON patches applied by the
-// runtime), ExeFS (code the pack had, not run here). Wrapped to `width`; the height they take (drawn when `draw`).
+// runtime), ExeFS (patches and plugins built into the game's code), each blue like RomFS; ExeFS the pack had that its
+// import left out, in red. Wrapped to `width`; the height they take (drawn when `draw`).
 const char* managed_mod_text(const std::string& id);
 
 float mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
@@ -1262,7 +1263,8 @@ float mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
     if (m.managed) chips[n++] = {"Native", rgb(253, 232, 196), rgb(170, 105, 20), managed_mod_text(m.id)};
     if (m.has_romfs) chips[n++] = {"RomFS", rgb(216, 230, 248), rgb(40, 90, 170)};
     if (m.has_nookkit) chips[n++] = {"NookKit", rgb(214, 238, 204), rgb(50, 120, 50)};
-    if (m.has_exefs) chips[n++] = {tr("launcher.mods.chip_exefs"), rgb(250, 216, 210), rgb(170, 50, 40)};
+    if (m.has_exefs) chips[n++] = {"ExeFS", rgb(216, 230, 248), rgb(40, 90, 170)};
+    else if (m.exefs_not_imported) chips[n++] = {tr("launcher.mods.chip_exefs"), rgb(250, 216, 210), rgb(170, 50, 40)};
     if (!n) return 0.f;
     float fs = font_size(g_body) * 0.78f, gap = S(6), x = 0.f, y = 0.f, h = 0.f;
     ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -3206,7 +3208,7 @@ void mods_popup() {
                 name_h = std::min(name_h, line_h * 2.f);
                 float content = std::max(fh, name_h);
                 if (float chips = mod_chips(m, inner_w, false)) content += item_sp + chips;
-                if (m.has_exefs)
+                if (m.exefs_not_imported)
                     content += item_sp + ImGui::CalcTextSize(tr("launcher.mods.exefs_warn"), nullptr, false, inner_w).y;
                 // Button row + spacing; extra item_sp so actions stay inside bottom padding.
                 if (!m.managed) content += item_sp + btn_gap + fh + item_sp;
@@ -3321,7 +3323,7 @@ void mods_popup() {
                     ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), row_top_y + title_h));
                 }
                 mod_chips(mod, inner_w, true);
-                if (mod.has_exefs) {
+                if (mod.exefs_not_imported) {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                     ImGui::TextWrapped("%s", tr("launcher.mods.exefs_warn"));
                     ImGui::PopStyleColor();
