@@ -84,6 +84,7 @@ jobs:
   macos:
     name: macOS arm64
     needs: version
+    if: false  # the preview branch builds Windows only
     runs-on: macos-15  # GitHub dropped macos-14; Homebrew's libraries here need macOS 15 (checked by the package script)
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -109,6 +110,7 @@ jobs:
   linux:
     name: Linux x64
     needs: version
+    if: false  # the preview branch builds Windows only
     runs-on: ubuntu-22.04  # glibc 2.35: what the package runs on, and newer
     env:
       VERSION: ${{ needs.version.outputs.version }}
