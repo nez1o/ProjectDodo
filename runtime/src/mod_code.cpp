@@ -176,11 +176,17 @@ bool commit_module(const char* name, uint64_t base, uint64_t size) {
 
 bool plugins_loaded() { return g_plugins; }
 
+// A plugin picks addresses for its views: only the window is offered to it. Everything else (nn::os mapping shared
+// memory, transfer memory and stacks at random free addresses) is never offered the window: on Windows it is a
+// placeholder, which only views can replace, so commit() fails there and the first write faults (nn::time's shared
+// memory, mapped at 548bf56000 during nn::init, crashed every start with plugins loaded).
 VmInfo query_for(uint64_t pc, uint64_t addr, VmInfo v) {
-    if (!g_plugins || v.state != kMemFree || (addr >= kWindowBase && addr < kWindowBase + kWindowSize)) return v;
+    if (!g_plugins || v.state != kMemFree) return v;
+    const bool in_window = addr >= kWindowBase && addr < kWindowBase + kWindowSize;
     const LoadedModule* m = module_at(pc);
-    if (m && std::strncmp(m->info->name, "subsdk", 6) == 0 && std::strcmp(m->info->name, "subsdk0") != 0)
-        v.state = kMemInaccessible;  // a plugin picks addresses for its views: only the window is offered
+    const bool plugin =
+        m && std::strncmp(m->info->name, "subsdk", 6) == 0 && std::strcmp(m->info->name, "subsdk0") != 0;
+    if (plugin != in_window) v.state = kMemInaccessible;
     return v;
 }
 
