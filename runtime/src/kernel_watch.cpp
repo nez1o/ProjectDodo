@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "kernel_state.h"
+#include "nvn/nvn_vk.h"
 #include <nx/guest.h>
 #include "platform.h"
 
@@ -84,6 +85,15 @@ static void watchdog(void*) {
             std::remove(req.c_str());
             log("hang: thread dump requested");
             report_threads();
+        }
+        // A file named take_screenshot: the next presented frame to screenshots/, as F12 does (to look at the game
+        // from outside while its window is behind others)
+        req = plat::data_root() + "/take_screenshot";
+        if (FILE* f = plat::fopen_utf8(req, "rb")) {
+            std::fclose(f);
+            std::remove(req.c_str());
+            log("screenshot requested (take_screenshot)");
+            nvn::screenshot_request("requested");
         }
         // A file named profile (optionally holding a number of seconds): sample every guest thread's host pc into
         // profile.txt next to it.
