@@ -62,6 +62,14 @@ cp -R "$APP" "$P/"
 mkdir -p "$P/acnh.app/Frameworks"
 cp -R "$MVK_LIB" "$P/acnh.app/Frameworks/"
 cp LICENSE "$P/acnh.app/LICENSE.txt" 2>/dev/null || true
+# A test library linked by Apple's tools: the player loads every nxtest_*.framework and logs whether iOS accepted it
+# (game_folder.cpp), to tell a library iOS refuses for how zig laid it out from one refused for its signing.
+T=$P/acnh.app/Frameworks/nxtest_apple.framework
+mkdir -p "$T"
+echo 'extern "C" __attribute__((visibility("default"))) int nxtest() { return 42; }' > "$W/nxtest.cpp"
+xcrun -sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=$IOS_MIN -dynamiclib \
+      -install_name @rpath/nxtest_apple.framework/nxtest_apple "$W/nxtest.cpp" -o "$T/nxtest_apple"
+sed -e 's/acnh_game/nxtest_apple/g' -e 's/ios\.game/ios.nxtest-apple/' tools/ios/framework.plist > "$T/Info.plist"
 # Ad hoc signatures: the libraries first, then the app with its entitlement. A sideloading tool signs it all again.
 for f in "$P/acnh.app/Frameworks/"*; do codesign --force --sign - "$f"; done
 codesign --force --sign - --entitlements tools/ios/acnh.entitlements "$P/acnh.app"

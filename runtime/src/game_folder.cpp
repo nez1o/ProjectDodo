@@ -102,6 +102,24 @@ std::string load_game(const std::string& folder) {
 #if NX_IOS
     // The library's static data holds module addresses (NX_BASE = nx_guest_base): the block must be placed first.
     if (!nx::guest_reserve()) return "no room for the game's memory on this device (is Increased Memory Limit on?)";
+    // Diagnosis of library loading (tools/ios/README.md): every Frameworks/nxtest_*.framework is loaded first and the
+    // result logged, e.g. one linked by Apple's tools (package_ipa.sh) beside one linked by zig, as the game's is.
+    {
+        const std::string fw_dir = lib.substr(0, lib.find("/Frameworks/") + 12);
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(fw_dir), ec)) {
+            const std::string name = e.path().filename().string();
+            if (name.rfind("nxtest_", 0) != 0 || e.path().extension() != ".framework") continue;
+            const std::string bin = e.path().string() + "/" + name.substr(0, name.size() - 10);
+            if (void* h = dlopen(bin.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+                auto f = reinterpret_cast<int (*)()>(dlsym(h, "nxtest"));
+                nx::log("ios: test library %s loaded (nxtest() = %d)", name.c_str(), f ? f() : -1);
+                dlclose(h);
+            } else {
+                nx::log("ios: test library %s refused: %s", name.c_str(), dlerror());
+            }
+        }
+    }
 #endif
     g_game_lib = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!g_game_lib) return std::string("dlopen: ") + dlerror();

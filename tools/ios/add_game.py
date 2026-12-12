@@ -95,6 +95,50 @@ def without_signature(data):
     return bytes(out)
 
 
+def remove_command(out, cmd_off):
+    """Takes the load command at cmd_off out of the header (bytearray), the ones after it moved up."""
+    ncmds, sizeofcmds = struct.unpack_from("<II", out, 16)
+    size = struct.unpack_from("<I", out, cmd_off + 4)[0]
+    end = 32 + sizeofcmds
+    out[cmd_off:end] = out[cmd_off + size:end] + bytes(size)
+    struct.pack_into("<II", out, 16, ncmds - 1, sizeofcmds - size)
+
+
+def as_apple_lays_out(data):
+    """The library laid out as Apple's linker does (unsigned input: without_signature first).
+
+    zig's linker leaves each segment's sizes at its contents' end and puts an LC_LOAD_DYLINKER in a dylib; Apple's
+    ld pads every segment but __LINKEDIT to the next one (whole 16 KiB pages) and gives a dylib no LC_LOAD_DYLINKER.
+    iOS refused zig's library after signing ("code signature invalid") where the app's own Apple-linked code loads,
+    so the file is made to look like the latter. The bytes added to a segment are the zeros already between them."""
+    out = bytearray(data)
+    ncmds = struct.unpack_from("<I", out, 16)[0]
+    off, segs, dylinker = 32, [], None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", out, off)
+        if cmd == 0x19:  # LC_SEGMENT_64: vmaddr, vmsize, fileoff, filesize at +24
+            segs.append((off, bytes(out[off + 8:off + 24]).rstrip(b"\0")) + struct.unpack_from("<QQQQ", out, off + 24))
+        elif cmd == 0xE:  # LC_LOAD_DYLINKER
+            dylinker = off
+        off += size
+    segs.sort(key=lambda s: s[2])  # by vmaddr
+    for k, (soff, name, va, vs, fo, fs) in enumerate(segs[:-1]):
+        if name == b"__LINKEDIT":
+            continue
+        nva, nfo = segs[k + 1][2], segs[k + 1][4]
+        new_fs = fs
+        if fs and nfo > fo + fs and not any(out[fo + fs:nfo]):
+            new_fs = nfo - fo
+        new_vs = min(max(vs, new_fs) + 0x3FFF & ~0x3FFF, nva - va)
+        if new_vs < max(vs, new_fs):
+            raise ValueError(f"segment {name!r} would overlap the next one")
+        struct.pack_into("<Q", out, soff + 32, new_vs)
+        struct.pack_into("<Q", out, soff + 48, new_fs)
+    if dylinker is not None:
+        remove_command(out, dylinker)
+    return bytes(out)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         print(__doc__.strip())
@@ -131,7 +175,7 @@ def main():
                 zi.compress_type = zipfile.ZIP_STORED if name.endswith("/") else zipfile.ZIP_DEFLATED
                 if data is None:
                     with open(lib, "rb") as f:
-                        data = without_signature(f.read())
+                        data = as_apple_lays_out(without_signature(f.read()))
                 dst.writestr(zi, data)
     os.replace(tmp, out)
     print(f"{out}: the player with your game library ({os.path.getsize(lib) >> 20} MB). Sideload this one.")
