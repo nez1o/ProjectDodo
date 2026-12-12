@@ -54,3 +54,14 @@ Files > Dodo) what the player reads from the game folder: `romfs` or `romfs.pak`
 - Platform (`runtime/src/platform_mac.cpp`, `NX_IOS`): SDL3 on UIKit, full screen in landscape, MoltenVK from the
   app's `Frameworks` (no Vulkan loader), the data folder is the app's `Documents`, the background counts as minimized.
 - No movies' pictures yet (libvpx is not built for iOS): the movies play with black frames.
+
+## Linking with LLVM's linker instead of zig's
+
+If iOS refuses the game library ("code signature invalid" in `nx.log`) even after `add_game.py`, the library can be
+linked by LLVM's Mach-O linker instead: get an `ld.lld.exe` (for example from llvm-mingw's `bin` folder, with the
+DLLs beside it), copy it as `ld64.lld.exe`, and prepare with its path in `NX_IOS_LD64`:
+
+    set NX_IOS_LD64=C:\tools\ld64\ld64.lld.exe
+    acnh_prepare --exefs ... --romfs ... --out ... --platforms ios-arm64
+
+The log then says "linking with ... (NX_IOS_LD64)". Everything else (add_game.py, sideloading) is the same.

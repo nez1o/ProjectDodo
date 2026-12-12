@@ -951,17 +951,33 @@ int build(const Options& o, std::string& error) {
     if (x86) link.push_back(u8s(work / "cpu_model.o"));
     if (level == nx::x86::kV2) link.push_back(u8s(work / "soft_fma.o"));
     for (const auto& obj : objects) link.push_back(obj);
-    // Everything after "zig c++" in a response file: 1600 objects are far more than Windows' 32767-character command
-    // line (it then refuses to start the linker).
+    // iPhone, other linker (tools/ios/README.md): NX_IOS_LD64 names an ld64.lld (LLVM's Mach-O linker, e.g.
+    // llvm-mingw's ld.lld.exe copied as ld64.lld.exe), which links the same objects in place of zig's linker. The
+    // objects are macOS ones (the triple), so the library is linked as macOS and marked iOS after (mark_ios), as zig's.
+    size_t first_arg = 2;  // what goes in the response file: everything after "zig c++"
+    const char* ld64 = std::getenv("NX_IOS_LD64");
+    if (std::string(t->name) == "ios-arm64" && ld64 && *ld64) {
+        std::vector<std::string> l = {ld64, "-arch", "arm64", "-platform_version", "macos", "11.0", "26.0", "-dylib",
+                                      "-undefined", "dynamic_lookup", "-install_name", "@rpath/" + std::string(t->lib_name),
+                                      "-L", lib_dir + "/libc/darwin", "-lSystem", "-o", u8s(tmp), u8s(work / "game_abi.o")};
+        l.insert(l.end(), objects.begin(), objects.end());
+        link = std::move(l);
+        first_arg = 1;
+        log("linking with " + std::string(ld64) + " (NX_IOS_LD64)");
+    }
+    // Everything after the linker's name in a response file: 1600 objects are far more than Windows' 32767-character
+    // command line (it then refuses to start the linker).
     fs::path rsp = work / "link.rsp";
     {
         std::ofstream r(rsp, std::ios::binary);
-        for (size_t k = 2; k < link.size(); k++) r << rsp_quote(link[k]) << "\n";
+        for (size_t k = first_arg; k < link.size(); k++) r << rsp_quote(link[k]) << "\n";
         if (!r.flush()) return error = "cannot write " + u8s(rsp), 1;
     }
     log("linking " + u8s(dir / t->lib_name));
     if (o.progress) o.progress(srcs.size(), srcs.size() + 1, std::string("linking ") + t->lib_name);  // not the last file
-    if (step({link[0], link[1], "@" + u8s(rsp)}, u8s(work / "link.log")) != 0)
+    std::vector<std::string> run_link(link.begin(), link.begin() + first_arg);
+    run_link.push_back("@" + u8s(rsp));
+    if (step(run_link, u8s(work / "link.log")) != 0)
         return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
     if (std::string(t->name) == "ios-arm64" && !mark_ios(tmp, error)) return 1;
     if (!install_library(o.out, o.target, u8s(tmp), o.build_id, level, error)) return 1;
