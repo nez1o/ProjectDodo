@@ -58,14 +58,17 @@ std::string library_path(const std::string& folder) {
 #if defined(_WIN32)
     return folder + "/game/windows-x64/" + id + "_game.dll";
 #elif NX_IOS
-    // iOS runs only code signed into the app, so the library is in the app's Frameworks (put there when the app is
-    // signed: tools/ios/README.md), not in the game folder; the folder holds the rest (romfs, spirv, saves).
+    // iOS runs only code signed into the app, so the library is in the app's Frameworks (put there before the app is
+    // signed: tools/ios/add_game.py), not in the game folder; the folder holds the rest (romfs, spirv, saves). A
+    // framework (<id>_game.framework/<id>_game): a loose dylib there was refused ("code signature invalid", library
+    // validation) after a sideloading tool signed the app; frameworks are what every such tool signs as the app.
     (void)folder;
     char exe[4096];
     uint32_t size = sizeof exe;
-    if (_NSGetExecutablePath(exe, &size) != 0) return "Frameworks/lib" + id + "_game.dylib";
-    std::string dir(exe);
-    return dir.substr(0, dir.rfind('/')) + "/Frameworks/lib" + id + "_game.dylib";
+    std::string dir = _NSGetExecutablePath(exe, &size) == 0 ? std::string(exe) : std::string("./x");
+    dir = dir.substr(0, dir.rfind('/')) + "/Frameworks/";
+    const std::string fw = dir + id + "_game.framework/" + id + "_game";
+    return access(fw.c_str(), R_OK) == 0 ? fw : dir + "lib" + id + "_game.dylib";
 #elif defined(__APPLE__)
     return folder + "/game/macos-arm64/lib" + id + "_game.dylib";
 #else

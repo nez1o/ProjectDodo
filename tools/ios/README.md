@@ -29,7 +29,7 @@ zig and marked iOS, `prepare/gamelib/gamelib.cpp` `mark_ios`).
 python tools\ios\add_game.py ACNHRecomp-<version>-iOS.ipa <game folder>
 ```
 
-makes `ACNHRecomp-<version>-iOS-game.ipa`: the player with your library in its `Frameworks`. It holds your recompiled
+makes `ACNHRecomp-<version>-iOS-game.ipa`: the player with your library in its `Frameworks` (as `acnh_game.framework`, unsigned: the sideloading tool signs it with the app). It holds your recompiled
 game: keep it to yourself.
 
 ## 3. Install
