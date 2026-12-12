@@ -69,6 +69,9 @@
 #include "bug_report.h"
 #include "pad_keys.h"
 #include "platform.h"
+#if NX_METAL
+#include "mtl/mtl_shaders.h"
+#endif
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
 
@@ -965,6 +968,9 @@ int main(int argc, char** argv) {
     if (const char* home = std::getenv("HOME")) setenv("NX_DATA_ROOT", (std::string(home) + "/Documents").c_str(), 0);
 #endif
     nx::config_apply();  // config.ini -> NX_* defaults, before anything reads them (config.h)
+#if NX_METAL
+    nx::mtl::shader_check_start();  // [debug] metal_check = on only
+#endif
     if (nx::report_mode()) return 0;
     struct sigaction sa{};
     sa.sa_sigaction = crash_handler;

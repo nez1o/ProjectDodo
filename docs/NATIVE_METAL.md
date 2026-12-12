@@ -41,3 +41,23 @@ Built beside the Vulkan backend (`NX_GPU_BACKEND=metal`), switched on by default
 
 The code that only understands NVN (command recording, objects, formats, tiling, shader reflection) is shared; the
 Vulkan-specific parts (`nvn_vk`, `nvn_pipeline`, `nvn_sets`, `nvn_present`, ...) get Metal counterparts.
+
+## iPhone (2026-12-12)
+
+Measured on an iPhone 16 Pro (A18 Pro), 60 FPS mode on the island, 540 rows: 38-45 fps, the render thread busy
+~22 ms a frame: replay (NVN -> Vulkan) ~16 ms, MoltenVK's encoding in vkQueueSubmit ~6 ms, present 0.3 ms. The game's
+own code is not the limit. MoltenVK's own queue (asynchronous submits) already crashed on the Mac (platform_mac.cpp),
+so the Metal backend is the way to win those milliseconds on iOS too.
+
+Steps on iOS, each tested on the phone before the next:
+
+1. **Shaders on the device** (`mtl_check.mm`, config.ini `[debug] metal_check = on`): every shader of spirv.pak
+   through SPIRV-Cross (iOS options) and the iPhone's Metal compiler while the game runs on Vulkan; nx.log has the
+   totals and the errors by kind.
+2. **Device and present**: a CAMetalLayer on the SDL window and the backend selected by `NX_GPU_BACKEND=metal`;
+   first the final picture of the Vulkan path, then the backend's own.
+3. **Resources**: memory pools as MTLBuffers (the guest's memory shared, no copies where it can be), textures with
+   the shared tiling and format tables.
+4. **Draws**: render passes from NVN's targets, pipeline states cached in an MTLBinaryArchive, NVN's texture and
+   sampler pools as argument buffers (Tier 2 on Apple GPUs: no descriptor sets rebuilt per draw).
+5. **Parity and default**: the same scenes against the Vulkan path, then Metal by default on iOS.

@@ -22,4 +22,8 @@ struct MslShader {
 // Geometry and tessellation stages have no Metal equivalent: an error (MoltenVK lacks them as well).
 MslShader msl_from_spirv(const std::vector<uint32_t>& spirv, Stage stage);
 
+// NX_METAL_CHECK=1 (config.ini [debug] metal_check = on): every shader of spirv.pak converted and compiled by this
+// device's Metal compiler on a thread of its own, the result in nx.log (mtl_check.mm). Nothing otherwise.
+void shader_check_start();
+
 }  // namespace nx::mtl

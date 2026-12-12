@@ -1,6 +1,7 @@
 // SPIR-V -> MSL for the Metal backend (mtl_shaders.h).
 #include "mtl/mtl_shaders.h"
 
+#include <TargetConditionals.h>
 #include <spirv_msl.hpp>
 
 namespace nx::mtl {
@@ -15,7 +16,11 @@ MslShader msl_from_spirv(const std::vector<uint32_t>& spirv, Stage stage) {
         spirv_cross::CompilerMSL msl(spirv);
         spirv_cross::CompilerMSL::Options o;
         o.set_msl_version(3, 0);
+#if TARGET_OS_IPHONE
+        o.platform = spirv_cross::CompilerMSL::Options::iOS;
+#else
         o.platform = spirv_cross::CompilerMSL::Options::macOS;
+#endif
         o.argument_buffers = true;  // one per descriptor set, at [[buffer(set)]]
         o.argument_buffers_tier = spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier1;
         o.force_active_argument_buffer_resources = true;  // the same layout whatever the shader reads
