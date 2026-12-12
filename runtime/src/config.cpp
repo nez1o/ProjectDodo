@@ -155,6 +155,7 @@ const Mapping kMappings[] = {
     {"online.auto_open", "NX_AUTO_OPEN", on_off, true},    // the same
     {"video.fullscreen", "NX_FULLSCREEN", on_off, false},
     {"video.show_fps", "NX_SHOW_FPS", on_off, false},
+    {"debug.metal_check", "NX_METAL_CHECK", on_off, false},  // Apple: the Metal backend's shader check (mtl_check.mm)
     {"video.window", "NX_RESOLUTION", auto_empty, true},
     {"video.mode", "NX_HANDHELD", handheld, true},
     {"video.upscaler", "NX_FSR", fsr, true},

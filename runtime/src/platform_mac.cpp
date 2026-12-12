@@ -71,6 +71,9 @@
 #include "pad_keys.h"
 #include "hd_haptics.h"
 #include "platform.h"
+#if NX_METAL
+#include "mtl/mtl_shaders.h"
+#endif
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
 
@@ -991,6 +994,9 @@ int main(int argc, char** argv) {
     if (const char* home = std::getenv("HOME")) setenv("NX_DATA_ROOT", (std::string(home) + "/Documents").c_str(), 0);
 #endif
     nx::config_apply();  // config.ini -> NX_* defaults, before anything reads them (config.h)
+#if NX_METAL
+    nx::mtl::shader_check_start();  // [debug] metal_check = on only
+#endif
     if (nx::report_mode()) return 0;
     // The launcher's shader cache builder (nvn_pipeline_builder.cpp): the game's device on a hidden window, no game.
     if (std::getenv("NX_BUILD_PIPELINES")) setenv("NX_HEADLESS", "1", 1);
