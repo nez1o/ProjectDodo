@@ -94,6 +94,29 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # The iPhone/iPad player (tools/ios/README.md): an IPA with no game in it. The Windows package's acnh_prepare makes
+  # the game library for it (--platforms ios-arm64), tools/ios/add_game.py puts it in.
+  ios:
+    name: iOS arm64
+    needs: version
+    runs-on: macos-15  # Xcode with the iOS SDK
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Tools
+        run: brew install ninja
+      - name: Package
+        run: tools/ios/package_ipa.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: private/release/ACNHRecomp-${{ env.VERSION }}-iOS.ipa
+          archive: false
+          if-no-files-found: error
+
   macos:
     name: macOS arm64
     needs: version

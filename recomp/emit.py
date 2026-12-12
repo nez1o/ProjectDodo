@@ -357,9 +357,10 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
         r = self.regop(i, ops[0])
         targets = self.an.br_targets(f, i.address)
         if targets:
-            # Targets inside the function are labels; any other is a tail call (goto_or_tail).
-            cases = " ".join(f"case {B} + {t:#x}ull: {self.goto_or_tail(f, t)}" for t in targets)
-            return f"switch ({r.r()}) {{ {cases} default: nx::call(c, {r.r()}); return; }}"
+            # Targets inside the function are labels; any other is a tail call (goto_or_tail). Switched on the offset
+            # from the module, so the labels stay constants where NXB is read at run time (iOS, nx/cpu.h).
+            cases = " ".join(f"case {t:#x}ull: {self.goto_or_tail(f, t)}" for t in targets)
+            return f"switch (uint64_t({r.r()} - {B})) {{ {cases} default: nx::call(c, {r.r()}); return; }}"
         return f"{{ nx::call(c, {r.r()}); return; }}"
 
     def i_ret(self, f, i, ops):

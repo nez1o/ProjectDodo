@@ -663,6 +663,42 @@ std::string library_build_id(const std::string& out, const std::string& target) 
     return id;
 }
 
+// ios-arm64: zig has no iOS SDK, so the library is built for macOS (same arm64 code, same libSystem) and then marked
+// iOS: LC_BUILD_VERSION's platform (or an LC_VERSION_MIN_MACOSX) is rewritten, else dyld on iOS refuses it. Its
+// code signature then no longer matches: the app's signing (Sideloadly, SideStore, AltStore) signs it again.
+bool mark_ios(const fs::path& lib, std::string& error) {
+    std::fstream f(lib, std::ios::in | std::ios::out | std::ios::binary);
+    auto rd = [&](uint64_t off) {
+        uint32_t v = 0;
+        f.seekg(std::streamoff(off));
+        f.read(reinterpret_cast<char*>(&v), 4);
+        return v;
+    };
+    auto wr = [&](uint64_t off, uint32_t v) {
+        f.seekp(std::streamoff(off));
+        f.write(reinterpret_cast<const char*>(&v), 4);
+    };
+    if (!f || rd(0) != 0xFEEDFACFu || rd(4) != 0x0100000Cu) return error = "ios: not an arm64 Mach-O: " + u8s(lib), false;
+    constexpr uint32_t kIosMin = 0x000F0000u, kIosSdk = 0x001A0000u;  // iOS 15.0, SDK 26.0
+    const uint32_t ncmds = rd(16);
+    uint64_t off = 32;
+    int marked = 0;
+    for (uint32_t i = 0; i < ncmds && f; i++) {
+        const uint32_t cmd = rd(off), size = rd(off + 4);
+        if (size < 8) break;
+        if (cmd == 0x32) {  // LC_BUILD_VERSION: platform, minos, sdk
+            wr(off + 8, 2), wr(off + 12, kIosMin), wr(off + 16, kIosSdk);
+            marked++;
+        } else if (cmd == 0x24) {  // LC_VERSION_MIN_MACOSX -> LC_VERSION_MIN_IPHONEOS: version, sdk
+            wr(off, 0x25), wr(off + 8, kIosMin), wr(off + 12, kIosSdk);
+            marked++;
+        }
+        off += size;
+    }
+    if (!f.flush() || marked == 0) return error = "ios: no platform load command in " + u8s(lib), false;
+    return true;
+}
+
 const std::vector<Target>& targets() {
     // The flags of ACNHRecomp's CMakeLists.txt for each platform's game_<module> libraries
     static const std::vector<Target> t = {
@@ -688,6 +724,12 @@ const std::vector<Target>& targets() {
          // zig adds RCPC back for apple_m1-rcpc (its v8.3a+ base implies it); clang's own feature list does not
          {"-mcpu=apple_m1", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden"},
          {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup"},
+         {}},
+        // iPhone: built as macOS, marked iOS after linking (mark_ios). NX_IOS: NX_BASE is the player's nx_guest_base
+        // (nx/cpu.h). The app's signing puts it in the app's Frameworks (tools/ios/README.md). apple_a14: iPhone 12 on.
+        {"ios-arm64", "aarch64-macos.11.0", "libacnh_game.dylib",
+         {"-mcpu=apple_a14", "-fPIC", "-fvisibility=hidden", "-DNX_IOS=1"},
+         {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup", "-Wl,-install_name,@rpath/libacnh_game.dylib"},
          {}},
     };
     return t;
@@ -921,6 +963,7 @@ int build(const Options& o, std::string& error) {
     if (o.progress) o.progress(srcs.size(), srcs.size() + 1, std::string("linking ") + t->lib_name);  // not the last file
     if (step({link[0], link[1], "@" + u8s(rsp)}, u8s(work / "link.log")) != 0)
         return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
+    if (std::string(t->name) == "ios-arm64" && !mark_ios(tmp, error)) return 1;
     if (!install_library(o.out, o.target, u8s(tmp), o.build_id, level, error)) return 1;
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither
     for (const auto& e : fs::directory_iterator(dir, ec))

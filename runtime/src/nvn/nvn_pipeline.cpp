@@ -293,7 +293,11 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
                 std::fclose(f);
                 std::string cmd = std::getenv("NX_SPIRV_TOOL") ? std::string(std::getenv("NX_SPIRV_TOOL")) + " " + in + " " + out + " " + s->hash
                                                                 : std::string("spirv-opt ") + opt + " " + in + " -o " + out + " 2>/dev/null";
+#if NX_IOS  // diagnostic only; iOS cannot run a tool
+                if ((void)cmd, false)
+#else
                 if (std::system(cmd.c_str()) == 0)
+#endif
                     if (FILE* g = std::fopen(out.c_str(), "rb")) {
                         std::vector<uint32_t> o(1 << 20);
                         size_t words = std::fread(o.data(), 4, o.size(), g);

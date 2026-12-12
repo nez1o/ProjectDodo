@@ -31,6 +31,19 @@ if(WIN32)
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
+# iPhone/iPad (tools/ios/README.md): cmake -DCMAKE_SYSTEM_NAME=iOS. Only the player (acnh.app, no game code): the game
+# library is prepared on a computer (acnh_prepare --platforms ios-arm64) and signed into the app with it. NX_IOS for
+# every file (nx/cpu.h: the guest's memory is one block placed at startup).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(NX_IOS_BUILD ON)
+    add_compile_definitions(NX_IOS=1)
+    set(NX_LAUNCHER OFF CACHE BOOL "" FORCE)
+    set(NX_GAME_FROM_FOLDER ON CACHE BOOL "" FORCE)
+    set(NX_TESTS OFF CACHE BOOL "" FORCE)
+    set(NX_IOS_VERSION "0.12.1" CACHE STRING "The app's version (CFBundleShortVersionString: numbers and dots only)")
+else()
+    set(NX_IOS_BUILD OFF)
+endif()
 if(ANDROID)
     # Thin archives: the generated modules' libraries list their objects instead of copying them (main alone has
     # ~3 GB of objects for Android; a copy doubled the build's disk use).
@@ -467,7 +480,7 @@ endif()
 # libacnh_prepare.so (prepare_jni.cpp), which the APK carries with or without the game set up here. Not in a desktop
 # build with the generated code (NX_GEN_PROBE, used below too: tools/setup_acnh.py's, made by the Python recompiler).
 file(GLOB NX_GEN_PROBE "${NX_GEN_DIR}/main/*.cpp")
-if(ANDROID OR NOT NX_GEN_PROBE)
+if((ANDROID OR NOT NX_GEN_PROBE) AND NOT NX_IOS_BUILD)
     include(prepare/recomp/recomp.cmake)
     include(prepare/prepare.cmake)  # the game library's build (gamelib), the stages, acnh_prepare
 endif()
@@ -749,6 +762,19 @@ elseif(APPLE)
                    runtime/src/app_icon.cpp)
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
     target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3)
+    if(NX_IOS_BUILD)
+        # An app bundle (tools/ios/Info.plist.in). MoltenVK.framework and the game library go in its Frameworks when
+        # it is packaged and signed (tools/ios/package_ipa.sh, tools/ios/add_game.py); SDL loads MoltenVK at run time.
+        set_target_properties(${NX_GAME} PROPERTIES MACOSX_BUNDLE ON
+            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/tools/ios/Info.plist.in"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.acnhrecomp.ios"
+            MACOSX_BUNDLE_BUNDLE_NAME "ACNHRecomp"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${NX_IOS_VERSION}"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${NX_IOS_VERSION}"
+            BUILD_RPATH "@executable_path/Frameworks" INSTALL_RPATH "@executable_path/Frameworks")
+        target_link_libraries(${NX_GAME} PRIVATE "-framework Foundation" "-framework UIKit" "-framework Metal"
+            "-framework QuartzCore" "-framework GameController" "-framework AVFoundation" "-framework CoreHaptics")
+    endif()
     if(NX_GAME_FROM_FOLDER)
         # The runtime's calls (NX_GAME_API) exported to game/macos-arm64/lib<game>_game.dylib, which resolves them at
         # load time (-undefined dynamic_lookup).
@@ -986,7 +1012,8 @@ endif()
 # system: apt install libvpx-dev libvorbis-dev, brew install libvpx libvorbis. Without libvpx the movies play with
 # black frames; without libvorbis the SDK's own Vorbis decoder is used.
 find_package(PkgConfig QUIET)
-if(PKG_CONFIG_FOUND AND NOT ANDROID)
+# iOS: none yet (Homebrew's are macOS libraries): the SDK's Vorbis decoder, black frames in the movies.
+if(PKG_CONFIG_FOUND AND NOT ANDROID AND NOT NX_IOS_BUILD)
     pkg_check_modules(VPX QUIET IMPORTED_TARGET vpx)
     pkg_check_modules(VORBIS QUIET IMPORTED_TARGET vorbis)
 endif()
@@ -994,7 +1021,7 @@ set(NX_VPX_TARGET PkgConfig::VPX)
 set(NX_VORBIS_TARGET PkgConfig::VORBIS)
 # Without pkg-config (a Mac with Homebrew's libvpx and libvorbis but no pkgconf) the libraries are looked up
 # directly; before, such a build quietly had black movies.
-if(NOT ANDROID AND NOT VPX_FOUND)
+if(NOT ANDROID AND NOT NX_IOS_BUILD AND NOT VPX_FOUND)
     find_path(NX_VPX_INCLUDE vpx/vpx_decoder.h
               HINTS $ENV{HOMEBREW_PREFIX}/include /opt/homebrew/include /opt/homebrew/opt/libvpx/include
                     /usr/local/include /usr/local/opt/libvpx/include
@@ -1014,7 +1041,7 @@ if(NOT ANDROID AND NOT VPX_FOUND)
         message(STATUS "libvpx: ${NX_VPX_LIBRARY} (without pkg-config)")
     endif()
 endif()
-if(NOT ANDROID AND NOT VORBIS_FOUND)
+if(NOT ANDROID AND NOT NX_IOS_BUILD AND NOT VORBIS_FOUND)
     find_path(NX_VORBIS_INCLUDE vorbis/codec.h
               HINTS $ENV{HOMEBREW_PREFIX}/include /opt/homebrew/include /opt/homebrew/opt/libvorbis/include
                     /usr/local/include /usr/local/opt/libvorbis/include

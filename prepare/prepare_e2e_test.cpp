@@ -951,7 +951,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     std::vector<std::string> p;
     std::string bad;
     CHECK(prep::parse_platforms("linux-x64, android-arm64,linux-x64", p, bad) && p.size() == 2 && p[1] == "android-arm64");
-    CHECK(prep::parse_platforms("all", p, bad) && p.size() == 4);
+    CHECK(prep::parse_platforms("all", p, bad) && p.size() == 5);
     CHECK(!prep::parse_platforms("linux-x64,ps5", p, bad) && bad == "ps5");
     return 0;
 }

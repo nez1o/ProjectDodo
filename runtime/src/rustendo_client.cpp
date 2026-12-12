@@ -302,6 +302,9 @@ bool open_browser(const std::string& url) {
     return SDL_OpenURL(url.c_str());
 #elif defined(_WIN32)
     return (uintptr_t)ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+#elif NX_IOS  // no shell on iOS (system() is unavailable)
+    (void)url;
+    return false;
 #else
 #if defined(__APPLE__)
     std::string cmd = "open \"" + url + "\"";
