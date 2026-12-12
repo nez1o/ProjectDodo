@@ -29,8 +29,17 @@ uint64_t get_info(uint32_t type, uint32_t handle, uint64_t sub, uint32_t& rc) {
         case 9: return 0;  // ResourceLimit handle
         case 10: return 0;  // IdleTickCount
         case 11: return 0x1234567890ABCDEFull ^ sub;  // RandomEntropy
+#if NX_IOS
+        // AslrRegion: where nn::os picks random free addresses (transfer memory, e.g. the audio renderer's work
+        // buffer). On iOS the guest block is ~5.5 GiB in a 512 GiB address space: only the alias and stack regions
+        // are free in it, and random picks across the whole space missed every time (OpenAudioRenderer aborted with
+        // 0x3f403, os OutOfAddressSpace). The region is those two, which lie next to each other (memory.cpp).
+        case 12: return kAliasBase;
+        case 13: return kAliasSize + kStackSize;
+#else
         case 12: return kAddressSpaceBase;
         case 13: return kAddressSpaceSize;
+#endif
         case 14: return kStackBase;
         case 15: return kStackSize;
         case 16: return game::kInfo.system_resource_size;  // SystemResourceSizeTotal
