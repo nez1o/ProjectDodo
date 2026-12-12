@@ -19,6 +19,32 @@ extern bool g_trace;  // verbose tracing (NX_TRACE=1)
 // ---- address space --------------------------------------------------------------------------------------------
 // Guest pointers are host pointers. Everything the guest can see lives in these reserved ranges.
 
+#if NX_IOS
+// iOS: one block at an address the system picks (guest_reserve, memory.cpp, before the game library is loaded),
+// regions in the same order as elsewhere: modules | heap | alias | stack | kernel | thunks. An app signed with a free
+// Apple ID has a few GB of address space, so the regions are sized to what ACNH 3.0.3 uses (its heap is 0xC940_0000)
+// and shrink if the first try does not fit. The guest's 39-bit space starts at the block; what lies outside the
+// block is reported inaccessible (memory_init). Set once at startup, read-only after.
+#define NX_LAYOUT_VAR extern __attribute__((visibility("default"))) uint64_t
+NX_LAYOUT_VAR kAddressSpaceBase;
+NX_LAYOUT_VAR kModuleBase;  // == NX_BASE (nx_guest_base)
+NX_LAYOUT_VAR kHeapBase;
+NX_LAYOUT_VAR kHeapMax;
+NX_LAYOUT_VAR kAliasBase;
+NX_LAYOUT_VAR kAliasSize;
+NX_LAYOUT_VAR kStackBase;
+NX_LAYOUT_VAR kStackSize;
+NX_LAYOUT_VAR kKernelBase;
+NX_LAYOUT_VAR kKernelSize;
+NX_LAYOUT_VAR kThunkBase;
+#undef NX_LAYOUT_VAR
+constexpr uint64_t kGuestShift = 0;  // all of an iOS app's addresses are below 2^39: IPC's 39-bit pointers fit as they are
+constexpr uint64_t kAddressSpaceSize = 0x7FF8000000ull;  // 39-bit, like an application on Horizon
+constexpr uint64_t kModuleSize = 0x20000000ull;           // main; sdk at +0x10000000
+constexpr uint64_t kThunkSize = 0x100000ull;
+// Places the block (once; later calls return at once). False if no layout fits: memory_init then stops with the reason.
+bool guest_reserve();
+#else
 // macOS: the same layout as Linux, moved up by kGuestShift (see NX_BASE in nx/cpu.h): the guest's 39-bit address
 // space is 0xC0_0800_0000..0x140_0000_0000 there. svcGetInfo hands every region to the guest, nothing assumes 0.
 #if defined(__APPLE__)
@@ -48,6 +74,7 @@ constexpr uint64_t kStackBase = kGuestShift + 0x6800000000ull;
 // Kept below 0x70_0000_0000: Android (39-bit address space) maps the process's own libraries and heap up there.
 constexpr uint64_t kKernelBase = kGuestShift + 0x6A00000000ull;
 constexpr uint64_t kThunkBase = kGuestShift + 0x6F00000000ull;
+#endif  // NX_IOS
 // kKernelBase: TLS pages, main thread stack (memory we hand out). kThunkBase: HLE function addresses (never mapped).
 
 void memory_init();

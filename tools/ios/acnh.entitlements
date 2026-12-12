@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Signed into the app (package_ipa.sh): AltStore, SideStore (after GetMoreRam's "Add Increased Memory Limit"),
+     Sideloadly and Xcode's Personal Team keep it with a free Apple ID. The game needs more memory than iOS gives an app
+     by default. Extended virtual addressing needs a paid account, so it is not asked for (memory.cpp). -->
+<plist version="1.0">
+<dict>
+    <key>com.apple.developer.kernel.increased-memory-limit</key>
+    <true/>
+</dict>
+</plist>

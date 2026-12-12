@@ -7,11 +7,18 @@
 //
 // Data: NX_DATA_ROOT or games/<game>'s pc_data_root ("private/<game>"): analysis/{main,sdk}.bin, extract/romfs, user/.
 // Settings: NX_<KEY> environment variables, as on Windows.
+//
+// iOS (NX_IOS) uses this file too: SDL3 runs UIKit there and calls main (SDL_main.h). The data folder is the app's
+// Documents (the Files app shows it), the window always fills the screen in landscape, MoltenVK is the app's
+// Frameworks/MoltenVK.framework, the guest's memory is one block (memory.cpp) and the game library is in the app's
+// Frameworks (game_folder.cpp). Going to the background counts as minimized: iOS stops apps that draw there.
 #include <dlfcn.h>
 #include <pthread.h>
 #include <cstdlib>
 #include <mach/mach.h>
+#if !NX_IOS
 #include <mach/mach_vm.h>
+#endif
 #include <mach/thread_switch.h>
 #include <pthread/qos.h>
 #include <sched.h>
@@ -42,6 +49,9 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_vulkan.h>
+#if NX_IOS
+#include <SDL3/SDL_main.h>  // main below becomes SDL_main, which SDL calls once UIKit is up
+#endif
 
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_METAL_EXT
@@ -122,6 +132,16 @@ void update_refresh_hz();  // below, with display_refresh_hz
 // silently replace whatever is already mapped. mach_vm_allocate with VM_FLAGS_FIXED takes the exact range or fails
 // when any of it is in use.
 bool reserve(uint64_t addr, uint64_t size) {
+#if NX_IOS
+    // Not used for the guest on iOS (one block, memory.cpp): the address as a hint, given back if not taken.
+    void* p = mmap(reinterpret_cast<void*>(addr), size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) return false;
+    if (uint64_t(p) != addr) {
+        munmap(p, size);
+        return false;
+    }
+    return true;
+#else
     mach_vm_address_t a = addr;
     if (mach_vm_allocate(mach_task_self(), &a, size, VM_FLAGS_FIXED) != KERN_SUCCESS) {
         mach_vm_address_t r = addr;  // name what is in the way (svcs and the guest layout are in runtime.h)
@@ -140,6 +160,7 @@ bool reserve(uint64_t addr, uint64_t size) {
         return false;
     }
     return true;
+#endif
 }
 
 bool commit(uint64_t addr, uint64_t size) {
@@ -276,6 +297,17 @@ bool headless() {
 void* create_window() {
     run_on_main([] {
         if (g_window) return;
+#if NX_IOS
+        // The whole screen, landscape (SDL_HINT_ORIENTATIONS in main), with the home indicator and status bar hidden.
+        g_window = SDL_CreateWindow(nx_game_window_title(nx::game::kInfo.title).c_str(), 0, 0,
+                                    SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                        SDL_WINDOW_METAL);
+        if (!g_window) {
+            log_line(SDL_GetError());
+            return;
+        }
+        if (false) {
+#else
         int w = 1280, h = 720;
         std::string r = setting("resolution");
         if (!r.empty()) std::sscanf(r.c_str(), "%dx%d", &w, &h);
@@ -288,6 +320,7 @@ void* create_window() {
         }
         nx::plat::set_window_icon(g_window);
         if (!headless()) {
+#endif
             SDL_RaiseWindow(g_window);  // without an app bundle it does not come to the front
             // The saved choice (video.fullscreen): the window opened in a window though the settings said full screen.
             if (setting("fullscreen") == "1") SDL_SetWindowFullscreen(g_window, true);
@@ -927,6 +960,10 @@ void game_thread() {
 int main(int argc, char** argv) {
     // acnh <game folder>: the prepared game folder (else NX_DATA_ROOT, else the setup's data folder)
     if (argc > 1) setenv("NX_DATA_ROOT", argv[1], 1);
+#if NX_IOS
+    // The app's Documents folder (shared in the Files app, Info.plist): romfs, spirv, config.ini, mods, user saves.
+    if (const char* home = std::getenv("HOME")) setenv("NX_DATA_ROOT", (std::string(home) + "/Documents").c_str(), 0);
+#endif
     nx::config_apply();  // config.ini -> NX_* defaults, before anything reads them (config.h)
     if (nx::report_mode()) return 0;
     struct sigaction sa{};
@@ -949,6 +986,22 @@ int main(int argc, char** argv) {
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
     // A release package: the Vulkan loader and MoltenVK beside the player (tools/package_release_mac.sh), before any
     // installed ones. A VK_DRIVER_FILES or SDL_VULKAN_LIBRARY in the environment wins.
+#if NX_IOS
+    // MoltenVK is the Vulkan library itself (no loader, no ICD file), in the app's Frameworks: a framework or a plain
+    // dylib, as its release packs it (package_ipa.sh).
+    if (const char* base = SDL_GetBasePath()) {
+        for (const char* rel : {"Frameworks/MoltenVK.framework/MoltenVK", "Frameworks/libMoltenVK.dylib"}) {
+            const std::string lib = std::string(base) + rel;
+            if (access(lib.c_str(), R_OK) == 0) {
+                setenv("SDL_VULKAN_LIBRARY", lib.c_str(), 0);
+                break;
+            }
+        }
+    }
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // the first swipe up only shows it: no leaving by accident
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");     // sound with the silent switch on, like a game
+#else
     if (const char* base = SDL_GetBasePath()) {
         // Inside ACNHRecomp.app the libraries are in Contents/MacOS with the player, the ICD file in
         // Contents/Resources (SDL's base there); in a plain folder both are beside the player.
@@ -961,6 +1014,7 @@ int main(int argc, char** argv) {
             setenv("VK_DRIVER_FILES", icd.c_str(), 0);
         }
     }
+#endif
     // One app id with the launcher: Wayland and the taskbars find the icon in io.github.acnhrecomp.desktop.
     SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
     // Controllers while another window is in front: only when the player asks (F1 > Controls; off by default).
@@ -996,10 +1050,17 @@ int main(int argc, char** argv) {
                 nx::olsc_backup_on_exit();
                 nx::game_clock_save();
                 exit_process(0);
+            case SDL_EVENT_TERMINATING:  // iOS ends the app (the app switcher, low memory in the background)
+                nx::log("platform: the system is ending the app");
+                nx::olsc_backup_on_exit();
+                nx::game_clock_save();
+                exit_process(0);
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:  // iOS: no drawing in the background (Metal work there is fatal)
             case SDL_EVENT_WINDOW_MINIMIZED:
             case SDL_EVENT_WINDOW_HIDDEN:
                 g_minimized = true;
                 break;
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_SHOWN:
                 g_minimized = false;

@@ -113,7 +113,10 @@ fs::path destination() {
 
 bool zip_folder(const fs::path& dir, const fs::path& zip) {
     std::string d = utf8(dir), z = utf8(zip);
-#if defined(__APPLE__)
+#if NX_IOS  // no shell to run a zip tool on iOS (system() is unavailable): the folder is left as it is
+    (void)d, (void)z;
+    return false;
+#elif defined(__APPLE__)
     std::string cmd = "ditto -c -k --norsrc --keepParent \"" + d + "\" \"" + z + "\"";
 #elif defined(_WIN32)
     std::string cmd = "powershell -NoProfile -Command \"Compress-Archive -Path '" + d + "' -DestinationPath '" + z + "'\"";
@@ -122,8 +125,10 @@ bool zip_folder(const fs::path& dir, const fs::path& zip) {
 #else
     std::string cmd = "cd \"" + utf8(dir.parent_path()) + "\" && zip -qr \"" + z + "\" \"" + utf8(dir.filename()) + "\"";
 #endif
+#if !NX_IOS
     std::error_code ec;
     return !cmd.empty() && std::system(cmd.c_str()) == 0 && fs::exists(zip, ec);
+#endif
 }
 
 }  // namespace

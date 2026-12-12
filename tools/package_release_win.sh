@@ -110,6 +110,9 @@ mkdir -p "$R/tools"
 cp -a "$ZIG" "$R/tools/zig"
 env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/shaders"
 [ -f "$R/tools/zig/zig.exe" ] && [ -f "$R/tools/shaders/spirv_harness.exe" ] || { echo "the preparation's tools are missing"; exit 1; }
+# iPhone: the game library into the iOS player's IPA (tools/ios/README.md)
+mkdir -p "$R/tools/ios"
+cp tools/ios/add_game.py tools/ios/README.md "$R/tools/ios/"
 printf '@echo off\r\nrem Double-click: opens the launcher, which prepares the game folder (or takes one prepared before).\r\ncd /d "%%~dp0"\r\nstart "" "ACNHRecomp Launcher.exe"\r\n' > "$R/Start ACNHRecomp.bat"
 # The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).
 tools/bundle_mods.sh "$R"
