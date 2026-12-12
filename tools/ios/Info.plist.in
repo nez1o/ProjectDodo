@@ -40,6 +40,10 @@
         <string>metal</string>
     </array>
     <!-- No storyboard: an empty UILaunchScreen gives the full screen (without one iOS letterboxes the app). -->
+    <!-- ProMotion: without this iOS holds the app at 60 Hz while the screen reports 120, and frames paced on 120 Hz
+         refreshes (each shown 4 times at 30 fps) took twice as long: the game ran at 15 fps. -->
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UIRequiresFullScreen</key>
