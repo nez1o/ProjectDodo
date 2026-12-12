@@ -42,6 +42,9 @@
     <!-- No storyboard: an empty UILaunchScreen gives the full screen (without one iOS letterboxes the app). -->
     <!-- ProMotion: without this iOS holds the app at 60 Hz while the screen reports 120, and frames paced on 120 Hz
          refreshes (each shown 4 times at 30 fps) took twice as long: the game ran at 15 fps. -->
+    <!-- Local play (docs/LOCAL_PLAY.md): iOS asks before an app talks to the local network, with this text. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Local play: visit or host islands with other devices and Switch consoles on your network.</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
     <key>UILaunchScreen</key>
