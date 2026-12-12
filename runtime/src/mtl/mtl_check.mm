@@ -12,6 +12,8 @@
 #include <map>
 #include <string>
 #include <thread>
+
+#include <pthread.h>
 #include <vector>
 
 #include <nx/runtime.h>
@@ -103,7 +105,10 @@ void run() {
             convert_ms += std::chrono::duration<double, std::milli>(b - a).count();
             if (!m.error.empty()) {
                 convert_errors[kind_of(m.error)]++;
-                if (first_convert.empty()) first_convert = name + ": " + m.error.substr(0, 300);
+                if (first_convert.empty()) {
+                    first_convert = name + ": " + m.error.substr(0, 300);
+                    log("metal check: first conversion error: %s", first_convert.c_str());
+                }
                 continue;
             }
             converted++;
@@ -124,7 +129,8 @@ void run() {
                 }
             }
             if (total % 500 == 0)
-                log("metal check: %zu so far: %zu converted, %zu compiled (%.0f s)", total, converted, compiled,
+                log("metal check: %zu so far: %zu converted, %zu compiled, %zu geometry skipped (%.0f s)", total,
+                    converted, compiled, geometry,
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         }
         std::fclose(f);
@@ -146,6 +152,9 @@ void shader_check_start() {
     const char* e = std::getenv("NX_METAL_CHECK");
     if (!e || e[0] != '1') return;
     std::thread([] {
+        // Background QoS: ios8's check (and the system's Metal compiler it drives) at default priority took CPU time
+        // and heat from the game (60 -> ~30 fps over its 10 minutes on the iPhone 16 Pro).
+        pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
         std::this_thread::sleep_for(std::chrono::seconds(20));  // after the log file is open and the game started
         run();
     }).detach();

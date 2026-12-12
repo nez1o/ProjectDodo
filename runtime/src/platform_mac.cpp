@@ -925,6 +925,24 @@ void thread_cpu_watch() {
 }
 }  // namespace
 
+#if NX_IOS
+namespace nx::nvn { void vk_background(bool entering); }  // nvn_vk.cpp
+
+namespace {
+// SDL calls an event watch inside UIKit's own callback (the event queue is read too late: iOS may have suspended
+// the app by then, and GPU work queued in the background is fatal).
+bool SDLCALL app_lifecycle(void*, SDL_Event* e) {
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        nx::plat::g_minimized = true;
+        nx::nvn::vk_background(true);
+    } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        nx::nvn::vk_background(false);
+    }
+    return true;
+}
+}  // namespace
+#endif
+
 // ---- crash handler and entry ----------------------------------------------------------------------------------
 
 namespace {
@@ -1030,6 +1048,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+#if NX_IOS
+    SDL_AddEventWatch(app_lifecycle, nullptr);
+#endif
     nx::plat::start_memory_guard();  // before anything can grow: a leak must never freeze the machine
 #ifdef NX_GAME_DYNAMIC
     if (!nx::plat::load_game_or_explain()) return 1;  // game_folder.cpp
