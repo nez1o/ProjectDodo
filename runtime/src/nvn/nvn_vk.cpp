@@ -814,6 +814,25 @@ VkPhysicalDevice vk_physical() { return g_physical; }
 VkQueue vk_queue() { return g_queue; }
 VkInstance vk_instance() { return g_instance; }
 std::mutex& vk_queue_mutex() { return g_queue_mx; }
+
+// iOS: Metal work queued while the app is in the background fails its command buffer, which MoltenVK reports as
+// VK_ERROR_DEVICE_LOST at the next submit (ios8 on the iPhone 16 Pro: a "GPU hang" each time the Files app or the home
+// screen came up). The queue is held from the system's will-enter-background call (the main thread, inside UIKit's
+// callback, so it is done before the app is suspended) until the app is in front again: the replay and present
+// threads wait at their next submit, the game with them. Main thread only (both calls).
+void vk_background(bool entering) {
+    static bool parked = false;
+    if (entering == parked || !g_queue) return;
+    if (entering) {
+        g_queue_mx.lock();
+        p_vkQueueWaitIdle(g_queue);
+        log("nvn/vk: the app went to the background: GPU work held");
+    } else {
+        g_queue_mx.unlock();
+        log("nvn/vk: the app is in front again: GPU work goes on");
+    }
+    parked = entering;
+}
 uint32_t vk_queue_family() { return g_family; }
 bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
