@@ -103,7 +103,29 @@ const Font& font(uint32_t type) {
     std::string root = plat::data_root() + "/fonts/";
     std::vector<std::string> candidates = {root + "shared_" + std::to_string(type) + ".ttf", root + "shared.ttf"};
     if (const char* e = std::getenv("NX_SHARED_FONT")) candidates.push_back(e);
-#if defined(__APPLE__)
+#if defined(__APPLE__) && NX_IOS
+    // iPhone: no Supplemental folder, and most system fonts are collections (.ttc) the game cannot read: the first
+    // TrueType file under /System/Library/Fonts (Arial or Helvetica names first). Without any font the game crashed
+    // at its first dialog (a null font, data address 0x38).
+    {
+        std::vector<std::string> good, other;
+        std::error_code ec;
+        std::filesystem::recursive_directory_iterator it("/System/Library/Fonts",
+                                                         std::filesystem::directory_options::skip_permission_denied, ec), end;
+        for (int n = 0; !ec && it != end && n < 20000; it.increment(ec), n++) {
+            const std::string f = it->path().string(), name = it->path().filename().string();
+            if (f.size() < 5 || (f.compare(f.size() - 4, 4, ".ttf") != 0 && f.compare(f.size() - 4, 4, ".TTF") != 0)) continue;
+            const bool styled = name.find("Bold") != std::string::npos || name.find("Italic") != std::string::npos ||
+                                name.find("Emoji") != std::string::npos || name.find("Mono") != std::string::npos;
+            const bool liked = name.rfind("Arial", 0) == 0 || name.rfind("Helvetica", 0) == 0;
+            (liked && !styled ? good : other).push_back(f);
+        }
+        std::sort(good.begin(), good.end());
+        std::sort(other.begin(), other.end());
+        candidates.insert(candidates.end(), good.begin(), good.end());
+        candidates.insert(candidates.end(), other.begin(), other.end());
+    }
+#elif defined(__APPLE__)
     candidates.push_back("/System/Library/Fonts/Supplemental/Arial Unicode.ttf");
     candidates.push_back("/System/Library/Fonts/Supplemental/Arial.ttf");
 #elif defined(__ANDROID__)
