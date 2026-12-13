@@ -53,11 +53,13 @@ Profiled g_threads[kThreads];
 thread_local int t_slot = -1;
 
 uint64_t interval_us() {
-    static const uint64_t us = [] {
-        const char* e = std::getenv("NX_CPU_PROFILE");
-        return e ? uint64_t(std::max(100, std::atoi(e))) : 0;
-    }();
-    return us;
+    // Read again until set: on iOS NX_CPU_PROFILE comes from metal/env.txt, read after the first threads register.
+    static std::atomic<uint64_t> us{0};
+    if (uint64_t v = us.load(std::memory_order_relaxed)) return v;
+    const char* e = std::getenv("NX_CPU_PROFILE");
+    const uint64_t v = e ? uint64_t(std::max(100, std::atoi(e))) : 0;
+    if (v) us.store(v, std::memory_order_relaxed);
+    return v;
 }
 
 void on_sigprof(int, siginfo_t*, void* ctx) {
