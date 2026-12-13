@@ -145,7 +145,13 @@ void sampler() {
                         if (dladdr(reinterpret_cast<void*>(pc), &di) && di.dli_fname &&
                             di.dli_fbase != dladdr_main_base()) {
                             const char* lib = std::strrchr(di.dli_fname, '/');
-                            name = std::string(lib ? lib + 1 : di.dli_fname) + ":" + (di.dli_sname ? di.dli_sname : "?");
+                            // +offset from the image's start: the game library's functions are local symbols
+                            // (iOS: acnh_game.framework), named afterwards from its symbol table
+                            char off[32];
+                            std::snprintf(off, sizeof off, " +%llx",
+                                          (unsigned long long)(pc - uint64_t(di.dli_fbase)));
+                            name = std::string(lib ? lib + 1 : di.dli_fname) + ":" +
+                                   (di.dli_sname ? di.dli_sname : "?") + off;
                         }
                         it = names.emplace(pc, name).first;
                     }
