@@ -966,6 +966,7 @@ void thread_cpu_watch() {
 
 #if NX_IOS
 namespace nx::nvn { void vk_background(bool entering); }  // nvn_vk.cpp
+extern "C" void dm_gfx_suspend(int on);  // nxnative (Metal backend): drains and pauses its GPU work
 
 namespace {
 // SDL calls an event watch inside UIKit's own callback (the event queue is read too late: iOS may have suspended
@@ -973,9 +974,11 @@ namespace {
 bool SDLCALL app_lifecycle(void*, SDL_Event* e) {
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
         nx::plat::g_minimized = true;
-        nx::nvn::vk_background(true);
+        if (nx::nxn::active()) dm_gfx_suspend(1);
+        else nx::nvn::vk_background(true);
     } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
-        nx::nvn::vk_background(false);
+        if (nx::nxn::active()) dm_gfx_suspend(0);
+        else nx::nvn::vk_background(false);
     }
     return true;
 }

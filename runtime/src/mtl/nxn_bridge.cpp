@@ -90,6 +90,9 @@ bool active() {
         setenv("DM_NVN_SHMAP", (root + "/dm/shader_map.tsv").c_str(), 0);
         setenv("DM_SAVE", (root + "/save").c_str(), 0);
         setenv("DM_ROOT", root.c_str(), 0);
+        // frame_rate = 60 (SpeedFix): the game logic runs 60 updates a second but still sets present interval 2; Vulkan presents every vsync
+        // (NX_PRESENT_INTERVAL=1), so nxnative presents one frame per 60 Hz tick too, or the game runs at half speed
+        if (const char* pi = std::getenv("NX_PRESENT_INTERVAL"); pi && std::string(pi) == "1") setenv("DM_PRESENT_INTERVAL", "display", 0);
         log("metal: graphics through nxnative's NVN -> Metal layer (data in %s)", root.c_str());
         return true;
     }();
