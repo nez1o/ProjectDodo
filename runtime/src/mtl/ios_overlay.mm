@@ -38,7 +38,7 @@ uint64_t g_fps_n0 = 0;
     const size_t n = nx::plat::touch_overlay(s, kMax);
     CALayer* parent = self.layer.superlayer;
     const CGRect want = parent ? parent.bounds : CGRectZero;
-    if (parent && !CGRectEqualToRect(self.layer.frame, want)) {
+    if (parent && (!CGRectEqualToRect(self.layer.frame, want) || !CGRectEqualToRect(self.ui.frame, want))) {  // both sized
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         self.layer.frame = want;
