@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 
+#define DM_LOG_IMPL
 #include "../../../third_party/nxnative/dm/host/dm.h"
 
 // nxn_bridge.cpp
