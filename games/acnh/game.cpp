@@ -4,8 +4,10 @@
 // hook is applied only when main is a known build.
 // The game draws through NVN; what we know about it is in docs/ACNH.md.
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <nx/game.h>
 #include <nx/guest.h>
@@ -18,6 +20,7 @@
 namespace nx {
 
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
+std::string config_get(const std::string& key, const std::string& fallback);  // runtime/src/config.h
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
                                 "io.github.acnhrecomp", "private/acnh",
@@ -91,6 +94,34 @@ void widen_sys_budget(const BudgetTable& b) {
         (unsigned long long)(b.values[0] + kSysExtra));
 }
 
+// The game's own resolution table (3.0.3: main+0x4076728): {width, height} floats, 960x540, 1280x720, 1600x900,
+// 1920x1080, 2560x1440, 3840x2160. It renders handheld at entry 1 and docked at entry 3 (main+1527ebc), and its
+// render targets, the frame's crop and the window follow them. With the Metal backend ([video] backend = metal)
+// Dodo's own scaling (nvn_ultrawide.cpp, Vulkan) is not there, so video.resolution's rows ("540") go in these two
+// entries instead: the game draws fewer pixels itself and nxnative scales its picture up to the screen.
+void metal_render_rows() {
+    const char* be = std::getenv("NX_GPU_BACKEND");
+    if (!be || std::strcmp(be, "metal") != 0) return;
+    const std::string r = config_get("video.resolution", "");
+    const int rows = std::atoi(r.c_str());
+    if (rows < 360 || rows > 2160) return;  // "native" / "auto": the game's own sizes
+    const LoadedModule* m = module_at(find_symbol("nnMain"));
+    if (!m) return;
+    static const float kTable[12] = {960, 540, 1280, 720, 1600, 900, 1920, 1080, 2560, 1440, 3840, 2160};
+    const uint8_t* base = as<uint8_t>(m->base);
+    for (uint64_t off = 0; off + sizeof kTable <= m->size; off += 8) {
+        if (std::memcmp(base + off, kTable, sizeof kTable) != 0) continue;
+        float* t = as<float>(m->base + off);
+        const float h = float(rows), w = std::round(h * 16.0f / 9.0f / 2.0f) * 2.0f;
+        if (h < 720) t[2] = w, t[3] = h;    // handheld
+        if (h < 1080) t[6] = w, t[7] = h;   // docked
+        log("acnh: Metal backend: the game renders at %.0fx%.0f (video.resolution, its table at main+%#llx)", w, h,
+            (unsigned long long)off);
+        return;
+    }
+    log("acnh: Metal backend: the game's resolution table was not found: video.resolution left out");
+}
+
 }  // namespace
 
 // The engine's "clear on bind" (3.0.2: main+37fb390; 2.0.7: colour main+2741c90, depth main+2741ef0) clears a render
@@ -141,6 +172,7 @@ void game::after_init() {
     else log("acnh: memory budget table of this build not known: left alone (docs/VERSIONS.md)");
     if (b) bind_clears(*b);
     else log("acnh: main is not a known build: the clear-on-bind fix is left out (docs/VERSIONS.md)");
+    metal_render_rows();
     resource_sizes_install(*module_at(main_base()));
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
