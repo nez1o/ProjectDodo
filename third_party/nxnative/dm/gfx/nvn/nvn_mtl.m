@@ -31263,6 +31263,7 @@ static uint64_t snap_take(id<MTLTexture> src, double period, const int crop[4], 
 // copy (may be NULL): the g_snap_ev value of the snapshot copy this present took, 0 when it took none (mtl_present_wait_texture)
 static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4], uint64_t ev_val, unsigned flags, uint64_t *copy) {
     atomic_store(&dm_present_ns, now_ns()); if (copy) *copy = 0;
+    { extern void nx_nxn_presented(void); nx_nxn_presented(); }   // Dodo: the on-screen FPS counter (runtime/src/mtl/ios_overlay.mm)
     if (!t || !t->serial || g_classic || atomic_load(&g_present_discard) || atomic_load(&g_present_suspended)) return 0;
     // Resolve the concrete Metal texture here rather than lazily on the display thread:
     // - A texture whose content comes from its storage is uploaded on the submit thread (Bastion WriteTexels, unwritten Smash window textures), and flushed before the present reads it.
