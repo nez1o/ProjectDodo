@@ -139,6 +139,21 @@ def as_apple_lays_out(data):
     return bytes(out)
 
 
+def with_icon_and_name(data, icons, name):
+    """The app's Info.plist with the home screen icon files and display name."""
+    import plistlib
+    pl = plistlib.loads(data)
+    if name:
+        pl["CFBundleDisplayName"] = name
+    phone = sorted({i.split("@")[0] for i in icons if "~ipad" not in i})
+    pad = sorted({i.split("@")[0] for i in icons if "~ipad" in i} | set(phone))
+    if phone:
+        pl["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": phone}}
+        pl["CFBundleIcons~ipad"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": pad}}
+    fmt = plistlib.FMT_BINARY if data.startswith(b"bplist") else plistlib.FMT_XML
+    return plistlib.dumps(pl, fmt=fmt)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         print(__doc__.strip())
@@ -156,6 +171,15 @@ def main():
     if os.path.abspath(out) == os.path.abspath(ipa):
         print("the output must be another file than the IPA")
         return 1
+    # Optional: <folder>/ios_icon/AppIcon60x60@2x.png, @3x (and AppIcon76x76@2x~ipad.png) for the home screen, and
+    # name.txt for the name under it. They come from the player's own game, so they go in here, never in the public build.
+    icon_dir = os.path.join(folder, "ios_icon")
+    icons = sorted(f for f in os.listdir(icon_dir) if f.startswith("AppIcon") and f.endswith(".png")
+                   and "-1024" not in f) if os.path.isdir(icon_dir) else []
+    name = ""
+    if os.path.isfile(os.path.join(icon_dir, "name.txt")):
+        with open(os.path.join(icon_dir, "name.txt"), encoding="utf-8") as f:
+            name = f.read().strip()
     with zipfile.ZipFile(ipa) as src:
         names = src.namelist()
         if APP_DIR + "Info.plist" not in names:
@@ -166,7 +190,18 @@ def main():
             for info in src.infolist():
                 if info.filename == APP_DIR + "Frameworks/" + LIB or info.filename.startswith(FW):
                     continue  # an older library: replaced below
-                dst.writestr(info, src.read(info.filename), compress_type=info.compress_type)
+                if info.filename.startswith(APP_DIR + "AppIcon") and icons:
+                    continue  # replaced below
+                data = src.read(info.filename)
+                if info.filename == APP_DIR + "Info.plist" and (icons or name):
+                    data = with_icon_and_name(data, icons, name)
+                dst.writestr(info, data, compress_type=info.compress_type)
+            for icon in icons:  # the game's own icon (<folder>/ios_icon, private: from the player's game)
+                zi = zipfile.ZipInfo(APP_DIR + icon)
+                zi.external_attr = 0o100644 << 16
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                with open(os.path.join(folder, "ios_icon", icon), "rb") as f:
+                    dst.writestr(zi, f.read())
             # The library as a framework, as the app's signing expects code in Frameworks (game_folder.cpp)
             for name, data, mode in ((FW, b"", 0o40755), (FW + "Info.plist", FW_PLIST.encode(), 0o100644),
                                      (FW + "acnh_game", None, 0o100755)):

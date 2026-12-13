@@ -687,6 +687,12 @@ elseif(APPLE)
             COMPILE_OPTIONS "-w;-fobjc-arc;-fno-lto"
             INCLUDE_DIRECTORIES "${NXN}/gfx/nvn/include;${CMAKE_SOURCE_DIR}/third_party/nxnative/gen;${NXN_GEN}")
         target_sources(${NX_GAME} PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp runtime/src/mtl/ios_overlay.mm)
+        # The settings screen over the Metal picture: ImGui's Metal backend (ui/ui_metal.mm), when ImGui is there
+        if(EXISTS "${NX_IMGUI_DIR}/backends/imgui_impl_metal.mm")
+            target_sources(${NX_GAME} PRIVATE runtime/src/ui/ui_metal.mm ${NX_IMGUI_DIR}/backends/imgui_impl_metal.mm)
+            set_source_files_properties(runtime/src/ui/ui_metal.mm ${NX_IMGUI_DIR}/backends/imgui_impl_metal.mm
+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc" INCLUDE_DIRECTORIES "${NX_IMGUI_DIR}")
+        endif()
         set_source_files_properties(runtime/src/mtl/nxn_host.c PROPERTIES
             INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/nxnative/gen")
         target_link_libraries(${NX_GAME} PRIVATE "-framework Foundation" "-framework UIKit" "-framework Metal"

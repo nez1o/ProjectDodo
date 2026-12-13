@@ -27,6 +27,8 @@
 #include <string>
 #include <vector>
 
+#include <functional>
+
 #include "imgui.h"
 #include "imgui_internal.h"  // the edited field's text (typing_preview)
 #include "backends/imgui_impl_vulkan.h"
@@ -338,6 +340,8 @@ std::string g_font_lang;
 ImFont* g_font_body = nullptr;
 ImFont* g_font_title = nullptr;
 
+void (*g_fonts_upload)() = nullptr;  // the Metal backend's font texture made again (iOS, [video] backend = metal)
+
 void build_fonts(float scale) {
     // The Importer's fonts and Lucide's icons, compiled in; a font of the player's choice (fonts/ui.ttf) still takes
     // the text's place.
@@ -355,7 +359,23 @@ void build_fonts(float scale) {
     ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&px, &w, &h);
     static int logged = 0;
     if (logged++ < 4) log("ui: fonts at scale %.2f: atlas %dx%d", double(scale), w, h);
-    if (g_imgui_ok && w > 0 && h > 0) ImGui_ImplVulkan_CreateFontsTexture();  // never a zero-sized texture
+    if (w > 0 && h > 0) {  // never a zero-sized texture
+        if (g_imgui_ok) ImGui_ImplVulkan_CreateFontsTexture();
+        else if (g_fonts_upload) g_fonts_upload();  // the Metal backend (ui_metal.mm)
+    }
+}
+
+void ensure_context() {
+    if (ImGui::GetCurrentContext()) return;
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;  // our own config.ini keeps what matters
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.ConfigNavMoveSetMousePos = false;
+        ui_set_language(config_get("ui.language", "auto"));
+    }
 }
 
 bool init_imgui(VkFormat format) {
@@ -368,15 +388,7 @@ bool init_imgui(VkFormat format) {
         ImGui_ImplVulkan_Shutdown();
         g_imgui_ok = false;
     }
-    if (!ImGui::GetCurrentContext()) {
-        ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-        io.IniFilename = nullptr;  // our own config.ini keeps what matters
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-        io.ConfigNavMoveSetMousePos = false;
-        ui_set_language(config_get("ui.language", "auto"));
-    }
+    ensure_context();
     // The device's own version: on a Vulkan 1.1 device (the Adreno 6xx's driver) ImGui must not take 1.3 paths.
     const uint32_t api = g_vk.dynamic ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
     if (!ImGui_ImplVulkan_LoadFunctions(api, load, nullptr)) {
@@ -617,12 +629,12 @@ static void mods_draw() {
     ImGui::GetIO().ConfigDragClickToInputText = false;
 }
 
-void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D extent) {
+// The frame's ImGui content, for the Vulkan present (ui_record) and the Metal overlay (ui_metal.mm); nullptr: nothing
+// to draw. init: the backend ready (false: no screen); backend_new_frame: its NewFrame, before ImGui's.
+static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fps, const std::function<bool()>& init,
+                               void (*backend_new_frame)()) {
     static bool open_checked = false;  // NX_UI_OPEN read here too: Android sets config.txt's variables after static init
     if (!open_checked) open_checked = true, g_visible = g_visible || std::getenv("NX_UI_OPEN") != nullptr;
-    const int quarter = g_quarter.load();
-    const bool sideways = quarter == 1 || quarter == 3;
-    const float up_w = float(sideways ? extent.height : extent.width), up_h = float(sideways ? extent.width : extent.height);
     using clock = std::chrono::steady_clock;
     // The hint comes a second after the game's first picture (not over the black frames of its boot), for 8 s.
     const int64_t pic = g_picture_ns;
@@ -630,7 +642,6 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     const float hint_t = pic ? float(now_ns - pic) / 1e9f - 1.0f : -1.0f;
     if (hint_t > 8.0f) g_first_hint = false;
     const bool hint = g_first_hint && pic;
-    const bool show_fps = config_show_fps();
     static bool was_visible = false;
     static clock::time_point opened_at;
     const bool visible = g_visible.load();
@@ -640,8 +651,8 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     const float notice_t = g_notice_ns ? float(now_ns - g_notice_ns) / 1e9f : -1.0f;
     const bool notice = notice_t >= 0 && notice_t < g_notice_seconds;
     const bool mods = mods_have_ui();
-    if ((!visible && !hint && !show_fps && !g_hdr_panel && !notice && !mods) || !extent.width || !extent.height) return;
-    if (!init_imgui(format)) return;
+    if ((!visible && !hint && !show_fps && !g_hdr_panel && !notice && !mods) || up_w < 1 || up_h < 1) return nullptr;
+    if (!init()) return nullptr;
     ImGuiIO& io = ImGui::GetIO();
     float scale = theme_scale(up_w, up_h);
     if (std::fabs(scale - g_font_scale) > 0.04f || g_font_lang != ui_language()) {
@@ -654,7 +665,7 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     io.DeltaTime = std::clamp(std::chrono::duration<float>(now - last).count(), 1.0f / 240.0f, 0.25f);
     last = now;
     feed_input(io);
-    ImGui_ImplVulkan_NewFrame();
+    backend_new_frame();
     ImGui::NewFrame();
     g_text_field = io.WantTextInput;
     g_wants_mouse = io.WantCaptureMouse;
@@ -691,8 +702,19 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     ImGui::PopFont();
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
-    if (!dd || dd->CmdListsCount == 0) return;
+    if (!dd || dd->CmdListsCount == 0) return nullptr;
     if (quarter) rotate_draw_data(dd, quarter, up_w, up_h);
+    return dd;
+}
+
+void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D extent) {
+    const int quarter = g_quarter.load();
+    const bool sideways = quarter == 1 || quarter == 3;
+    const float up_w = float(sideways ? extent.height : extent.width), up_h = float(sideways ? extent.width : extent.height);
+    if (!extent.width || !extent.height) return;
+    ImDrawData* dd = build_frame(up_w, up_h, quarter, config_show_fps(), [&] { return init_imgui(format); },
+                                 [] { ImGui_ImplVulkan_NewFrame(); });
+    if (!dd) return;
     VkImageView view = view_for(image, format);
     if (!view) return;
     barrier(cb, image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -738,6 +760,30 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 }
+
+#if NX_IOS
+// The settings screen over the Metal backend's picture (ui_metal.mm draws it on the main thread, where ui_event and
+// ui_touch run too; Vulkan's ui_record does not run then).
+bool ui_metal_wanted() {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float notice_t = g_notice_ns ? float(now - g_notice_ns) / 1e9f : -1.0f;
+    return g_visible.load() || g_hdr_panel || (notice_t >= 0 && notice_t < g_notice_seconds) || mods_have_ui() ||
+           std::getenv("NX_UI_OPEN") != nullptr;
+}
+ImDrawData* ui_metal_frame(float w, float h, bool (*init)(), void (*new_frame)(), void (*fonts)()) {
+    g_fonts_upload = fonts;
+    static bool ready = false;
+    return build_frame(w, h, 0, false, [&] {
+        if (ready) return true;
+        ensure_context();
+        if (!(ready = init())) return false;
+        g_font_scale = 0;  // the fonts built and uploaded for this backend
+        log("ui: settings screen ready (Metal)");
+        return true;
+    }, new_frame);
+}
+#endif
 
 void ui_swapchain_changed() {
     if (!g_vk_ok) return;
