@@ -12,6 +12,7 @@
 #include <mach-o/loader.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -98,6 +99,20 @@ bool active() {
         // frame_rate = 60 (SpeedFix): the game logic runs 60 updates a second but still sets present interval 2; Vulkan presents every vsync
         // (NX_PRESENT_INTERVAL=1), so nxnative presents one frame per 60 Hz tick too, or the game runs at half speed
         if (const char* pi = std::getenv("NX_PRESENT_INTERVAL"); pi && std::string(pi) == "1") setenv("DM_PRESENT_INTERVAL", "display", 0);
+        // metal/env.txt: nxnative's own settings (KEY=VALUE a line, # comments), as NX2Apple's settings screen sets
+        // them, e.g. DM_NVN_TEX_MIP_SKIP=1 (its "Texture quality: Recommended"). The environment wins.
+        if (FILE* f = std::fopen((root + "/env.txt").c_str(), "r")) {
+            char line[1024];
+            while (std::fgets(line, sizeof line, f)) {
+                std::string l(line);
+                while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+                const size_t eq = l.find('=');
+                if (l.empty() || l[0] == '#' || eq == std::string::npos || eq == 0) continue;
+                setenv(l.substr(0, eq).c_str(), l.substr(eq + 1).c_str(), 0);
+                log("metal: env.txt: %s", l.c_str());
+            }
+            std::fclose(f);
+        }
         log("metal: graphics through nxnative's NVN -> Metal layer (data in %s)", root.c_str());
         return true;
     }();
