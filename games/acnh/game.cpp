@@ -3,7 +3,10 @@
 // and what runs without a hook is applied only when main is 3.0.3's.
 // The game draws through NVN; what we know about it is in docs/ACNH.md.
 #include <atomic>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <nx/game.h>
 #include <nx/guest.h>
@@ -22,6 +25,7 @@ void font_swap_install(uint64_t main);         // font_swap.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
 void smaa_install(uint64_t main);              // smaa.cpp
 void online_install(uint64_t main);            // online.cpp
+std::string config_get(const std::string& key, const std::string& fallback);  // runtime/src/config.h
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
                                 "io.github.acnhrecomp", "private/acnh",
@@ -65,6 +69,34 @@ void widen_budgets(const BudgetTable& b) {
         (unsigned long long)v.sys);
 }
 
+// The game's own resolution table (3.0.3: main+0x4076728): {width, height} floats, 960x540, 1280x720, 1600x900,
+// 1920x1080, 2560x1440, 3840x2160. It renders handheld at entry 1 and docked at entry 3 (main+1527ebc), and its
+// render targets, the frame's crop and the window follow them. With the Metal backend ([video] backend = metal)
+// Dodo's own scaling (nvn_ultrawide.cpp, Vulkan) is not there, so video.resolution's rows ("540") go in these two
+// entries instead: the game draws fewer pixels itself and nxnative scales its picture up to the screen.
+void metal_render_rows() {
+    const char* be = std::getenv("NX_GPU_BACKEND");
+    if (!be || std::strcmp(be, "metal") != 0) return;
+    const std::string r = config_get("video.resolution", "");
+    const int rows = std::atoi(r.c_str());
+    if (rows < 360 || rows > 2160) return;  // "native" / "auto": the game's own sizes
+    const LoadedModule* m = module_at(find_symbol("nnMain"));
+    if (!m) return;
+    static const float kTable[12] = {960, 540, 1280, 720, 1600, 900, 1920, 1080, 2560, 1440, 3840, 2160};
+    const uint8_t* base = as<uint8_t>(m->base);
+    for (uint64_t off = 0; off + sizeof kTable <= m->size; off += 8) {
+        if (std::memcmp(base + off, kTable, sizeof kTable) != 0) continue;
+        float* t = as<float>(m->base + off);
+        const float h = float(rows), w = std::round(h * 16.0f / 9.0f / 2.0f) * 2.0f;
+        if (h < 720) t[2] = w, t[3] = h;    // handheld
+        if (h < 1080) t[6] = w, t[7] = h;   // docked
+        log("acnh: Metal backend: the game renders at %.0fx%.0f (video.resolution, its table at main+%#llx)", w, h,
+            (unsigned long long)off);
+        return;
+    }
+    log("acnh: Metal backend: the game's resolution table was not found: video.resolution left out");
+}
+
 }  // namespace
 
 // The job workers (sead threads made by the factory at main+6c5b20, vtable main+4816770) register with Havok on a
@@ -98,6 +130,7 @@ void game::after_init() {
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: the music, effects and dialog volumes are the game's own");
     if (b) smaa_install(main_base());
+    metal_render_rows();
     resource_sizes_install(*module_at(main_base()));
     if (b) online_install(main_base());
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");
