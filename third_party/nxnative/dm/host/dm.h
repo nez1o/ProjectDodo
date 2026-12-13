@@ -9,7 +9,6 @@
 #include <TargetConditionals.h>
 #include <unistd.h>
 #include "game_profile.h"   // constants of the current game profile (generated from dm/games/<id>/game.tsv, chosen by the Makefile's GAME)
-#include "arm32.h"
 
 // Explicit host work does not occupy a guest core (Metal submission, or a blocked native codec lock). A contended host mutex must count as blocked: a signal's same-core handoff
 // can otherwise wait forever for a peer that needs the signaller's native lock. Uncontended locks retain guest ordering; the counter nests inside existing host work.
@@ -91,15 +90,9 @@ typedef struct { int64_t d_tag; union { uint64_t d_val, d_ptr; } d_un; } Elf64_D
 typedef struct { uint64_t r_offset, r_info; int64_t r_addend; } Elf64_Rela;
 #define ELF64_R_SYM(i) ((i) >> 32)
 #define ELF64_R_TYPE(i) ((i) & 0xffffffff)
-typedef struct { uint32_t st_name, st_value, st_size; uint8_t st_info, st_other; uint16_t st_shndx; } Elf32_Sym;
-typedef struct { int32_t d_tag; union { uint32_t d_val, d_ptr; } d_un; } Elf32_Dyn;
-typedef struct { uint32_t r_offset, r_info; } Elf32_Rel;
-#define ELF32_R_SYM(i) ((i) >> 8)
-#define ELF32_R_TYPE(i) ((i) & 0xff)
-enum { DT_HASH = 4, DT_INIT = 12, DT_FINI = 13, DT_RELA = 7, DT_RELASZ = 8, DT_REL = 17, DT_RELSZ = 18, DT_JMPREL = 23, DT_PLTRELSZ = 2, DT_SYMTAB = 6, DT_STRTAB = 5,
+enum { DT_INIT = 12, DT_FINI = 13, DT_RELA = 7, DT_RELASZ = 8, DT_JMPREL = 23, DT_PLTRELSZ = 2, DT_SYMTAB = 6, DT_STRTAB = 5,
        DT_INIT_ARRAY = 25, DT_INIT_ARRAYSZ = 27, DT_RELRSZ = 35, DT_RELR = 36 };
 enum { R_AARCH64_ABS64 = 257, R_AARCH64_GLOB_DAT = 1025, R_AARCH64_JUMP_SLOT = 1026, R_AARCH64_RELATIVE = 1027 };
-enum { R_ARM_ABS32 = 2, R_ARM_GLOB_DAT = 21, R_ARM_JUMP_SLOT = 22, R_ARM_RELATIVE = 23 };
 #define ELF64_ST_BIND(i) ((i) >> 4)            // symbol binding: 0 = STB_LOCAL, 2 = STB_WEAK
 #define ELF64_ST_VISIBILITY(o) ((o) & 3)       // visibility: 0 = STV_DEFAULT
 enum { STB_LOCAL = 0, STB_GLOBAL = 1, STB_WEAK = 2, STV_DEFAULT = 0 };
@@ -121,10 +114,7 @@ typedef struct {
     uint64_t fps_target_ptr;   // target rate at [main + fps_target_ptr] + fps_target_field (fps_target.py); 0 = none
     uint64_t lanoire_render_skip;   // native render-skip flag; the target field then holds L.A. Noire's clock in ticks/s
     uint64_t fps_interval_u8;   // live frame interval byte in main's writable data (fps_target.py); 0 = none
-    uint64_t fromsoft_flipper_table;   // FromSoftware CSFlipper target frame-time table in main's rodata (fps_target.py); 0 = none
-    uint32_t fromsoft_flipper_count;
     uint64_t fps_startup_interval;   // timing-page byte the engine's startup interval read selects; 0 = no stub
-    uint64_t fps_cut_mode;     // timing-page byte selecting runtime 60 fps MATCH_CUTS (1 = 60 fps, 0 = original); 0 = none
     uint32_t fps_target_field;
     int fps_target_f32;       // RE Engine MaxFps is float; earlier fixups name an int32 frame rate
     uint64_t liquid_render_period;   // Liquid Engine's rewritten pre-present wait, a float in milliseconds
@@ -166,15 +156,6 @@ typedef struct {
     uint32_t nro_size;         // an NRO's file size (header +0x18), the bytes the hash covers
     uint8_t *pristine; size_t pristine_len;   // an NRO's initialized data as rewritten; reload restores this and zeroes its bss
     unsigned loads;            // how many times the game loaded it
-    // 32-bit ARM (AArch32) module state (when is_arm32 != 0)
-    int is_arm32;
-    uint32_t guest_base32;     // 32-bit guest load base inside g_guest32_base
-    uint32_t tr_code_size;     // size of translated AArch64 code (.tr.bin)
-    const Elf32_Dyn *dyn32;
-    const Elf32_Sym *symtab32;
-    uint8_t *tr_map; size_t tr_map_size;
-    uint32_t *tr_off;
-    arm32_mod_desc_t arm32_desc;
 } module_t;
 
 extern module_t *g_mod;         // allocated once from the NSO list and NRO manifest; module addresses stay stable
@@ -201,8 +182,7 @@ const struct mach_header_64 *dm_game_image_header(void);   // Mach-O image carry
 void nro_unload(module_t *m);   // take an NRO out of the lookups and bind the imports that pointed into it again
 int svc_nro_deactivate(module_t *m);   // mark inactive under the memory map lock, refusing while a stack borrows its data
 void dm_device_share(const void *p, uint64_t size, int share);   // guest memory a device maps (share 1) or no longer maps (0): Horizon's DeviceShared attribute, which refuses unmapping it (hle_svc.c)
-int dm_guest_file_active(void);   // 1 when the guest's memory reservation or giant module bss is file-backed (DM_GUEST_FILE, hle_svc.c)
-int dm_guest_file_map_bss(const char *name, void *base, size_t len);   // map sparse guest files over a front-patch module's bss when DM_GUEST_FILE is active (hle_svc.c); 1 if file-backed, 0 if left anonymous
+int dm_guest_file_active(void);   // 1 when the guest's memory reservation is file-backed (DM_GUEST_FILE, hle_svc.c)
 void *module_sym(module_t *m, const char *name);
 int dm_sdk_modules(module_t **out, int max);   // modules holding Nintendo's SDK: sdk first, then subsdk0, subsdk1, ... (loader.c)
 int dm_sdk_major(void);   // SDK major version from the SDK modules' version string (loader.c); 0 = unknown
@@ -226,8 +206,7 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
        OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (dm/tools/ue_region.py, hle_svc.c)
        OBS_SNOWDROP_POOLS = 27,                                        // Snowdrop three-pool allocator's 12 GB reservation load (dm/tools/snowdrop_pools.py, hle_svc.c): param packs xs | xb<<5 | (field>>3)<<10
        OBS_SNOWDROP_PAGES = 28,                                        // Snowdrop large allocator's 64 KB page limit (w5) right before init (dm/tools/snowdrop_pools.py, hle_svc.c)
-       OBS_MONOLITH_REGION = 29,                                       // Monolith 60 GB allocator wrapper's size load (x0) (dm/tools/monolith_region.py, hle_svc.c): param = static call-site count
-       OBS_MAX = 30 };
+       OBS_MAX = 29 };
 // A gate number's bits from 8 up are a parameter for its callback (OBS_REGION_GOT: the register that holds the address). Callbacks read the registers; a write to x0–x29 takes
 // effect when the gate returns (entry.S restores them from the frame), which OBS_STDALLOC_INIT and OBS_UE_REGION do
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));
