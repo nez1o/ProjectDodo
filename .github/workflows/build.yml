@@ -104,6 +104,21 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # nxnative's NVN -> Metal layer (third_party/nxnative), compiled for iOS on its own: the errors and the host
+  # functions it needs, before it is wired in (docs/NATIVE_METAL.md). Never fails the build.
+  ios_metal:
+    name: iOS Metal layer check
+    runs-on: macos-26  # Xcode 26: Metal 4 (MTL4Compiler)
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compile
+        run: bash tools/ios/nxnative_check.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nxnative-check-log
+          path: private/ios/nxnative_check.log
+
   macos:
     name: macOS arm64
     needs: version
