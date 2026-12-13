@@ -30929,10 +30929,14 @@ static int dlss_stage_inputs(dlss_scaler *e, p_dlss *a, __strong id<MTLTexture> 
     if (e->mask) {
 #if NX_SDK_MTLFX27  // Dodo: the 27 SDKs' MetalFX API (CI has Xcode 26)
         if (@available(macOS 27.0, iOS 27.0, *)) mask_usage = sc.reactiveMaskTextureUsage;
-#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         else mask_usage = sc.reactiveTextureUsage;
+#else
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        mask_usage = sc.reactiveTextureUsage;
+#endif
 #pragma clang diagnostic pop
     }
     const MTLTextureUsage usage[] = {
@@ -31197,10 +31201,14 @@ static void dlss_eval(const p_dlss *c) {
         MTLTextureUsage u;
 #if NX_SDK_MTLFX27  // Dodo: the 27 SDKs' MetalFX API (CI has Xcode 26)
         if (@available(macOS 27.0, iOS 27.0, *)) u = sc.reactiveMaskTextureUsage;
-#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"   // the name before 27, and the only one those systems have
         else u = sc.reactiveTextureUsage;
+#else
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   // the name before 27, and the only one those systems have
+        u = sc.reactiveTextureUsage;
+#endif
 #pragma clang diagnostic pop
         if ((bias.usage & u) != u) bias = tex_upgrade(c->tex[DLSS_BIAS], bias, u, bias.pixelFormat);
     }
