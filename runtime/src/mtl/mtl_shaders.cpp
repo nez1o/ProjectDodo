@@ -18,6 +18,7 @@ MslShader msl_from_spirv(const std::vector<uint32_t>& spirv, Stage stage) {
         o.set_msl_version(3, 0);
 #if TARGET_OS_IPHONE
         o.platform = spirv_cross::CompilerMSL::Options::iOS;
+        o.ios_support_base_vertex_instance = true;  // A9 and later (every iPhone that runs this): firstInstance
 #else
         o.platform = spirv_cross::CompilerMSL::Options::macOS;
 #endif
