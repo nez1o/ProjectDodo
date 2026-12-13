@@ -416,7 +416,7 @@ uint64_t touch_hit(float x, float y, float aspect) {
     return best ? best : right_stick ? kTouchRightStick : 0;
 }
 
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !NX_IOS  // iOS: platform_ios_touch.cpp
 size_t touch_overlay(OverlayShape* out, size_t max) {
     static const bool demo = std::getenv("NX_OVERLAY_DEMO") != nullptr;
     if (!demo) return 0;

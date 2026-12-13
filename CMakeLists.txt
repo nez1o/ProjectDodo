@@ -773,7 +773,7 @@ elseif(APPLE)
             MACOSX_BUNDLE_BUNDLE_VERSION "${NX_IOS_VERSION}"
             BUILD_RPATH "@executable_path/Frameworks" INSTALL_RPATH "@executable_path/Frameworks")
         # The Metal backend, as it is built (docs/NATIVE_METAL.md): for now its shader check (NX_METAL_CHECK).
-        target_sources(${NX_GAME} PRIVATE runtime/src/mtl/mtl_check.mm)
+        target_sources(${NX_GAME} PRIVATE runtime/src/mtl/mtl_check.mm runtime/src/platform_ios_touch.cpp)
         target_compile_definitions(${NX_GAME} PRIVATE NX_METAL=1)
         target_link_libraries(${NX_GAME} PRIVATE nx_mtl)
         target_link_libraries(${NX_GAME} PRIVATE "-framework Foundation" "-framework UIKit" "-framework Metal"
