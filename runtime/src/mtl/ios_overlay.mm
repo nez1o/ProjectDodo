@@ -32,11 +32,19 @@ uint64_t g_fps_n0 = 0;
     (void)link;
     nx::plat::OverlayShape s[kMax];
     const size_t n = nx::plat::touch_overlay(s, kMax);
-    CALayer* host = self.layer.superlayer;
-    if (host && !CGRectEqualToRect(self.layer.frame, host.bounds)) {
+    CALayer* parent = self.layer.superlayer;
+    const CGRect want = parent ? parent.bounds : CGRectZero;
+    if (parent && !CGRectEqualToRect(self.layer.frame, want)) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        self.layer.frame = host.bounds;
+        self.layer.frame = want;
+        [CATransaction commit];
+    }
+    if (parent && parent.sublayers.lastObject != self.layer) {  // something was added above it: back on top
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [self.layer removeFromSuperlayer];
+        [parent addSublayer:self.layer];
         [CATransaction commit];
     }
     int fps = -1;
@@ -49,6 +57,15 @@ uint64_t g_fps_n0 = 0;
             fps = int((c - g_fps_n0) / (now - g_fps_t0) + 0.5);
             g_fps_t0 = now, g_fps_n0 = c;
         }
+    }
+    static int last_state = -1;  // 0: no shapes, 1: shapes (logged when it changes, to see why the controls go)
+    if (int(n > 0) != last_state) {
+        last_state = int(n > 0);
+        CALayer* l = self.layer;
+        nx::log("metal: touch controls overlay %s (%zu shapes; layer %.0fx%.0f, hidden %d, opacity %.2f, in %s with %zu layers)",
+                n ? "drawn" : "empty", n, l.bounds.size.width, l.bounds.size.height, int(l.hidden), l.opacity,
+                l.superlayer ? NSStringFromClass([l.superlayer class]).UTF8String : "nothing",
+                size_t(l.superlayer.sublayers.count));
     }
     if (fps == g_fps && n == g_count && !std::memcmp(s, g_shapes, n * sizeof s[0])) return;  // nothing changed
     g_fps = fps;
@@ -116,10 +133,13 @@ extern "C" void nx_ios_overlay_start(void* metal_layer) {
         l.delegate = drawer;
         l.contentsScale = UIScreen.mainScreen.scale;
         l.opaque = NO;
-        l.frame = host.bounds;
         l.zPosition = 1000;
+        // A sibling above the Metal layer in its parent, so what Metal does with its own layer (drawables, direct-to-display)
+        // cannot cover it; inside the Metal layer when it has no parent.
+        CALayer* parent = host.superlayer ? host.superlayer : host;
         drawer.layer = l;
-        [host addSublayer:l];
+        [parent addSublayer:l];
+        l.frame = host.frame;
         CADisplayLink* link = [CADisplayLink displayLinkWithTarget:drawer selector:@selector(tick:)];
         link.preferredFrameRateRange = CAFrameRateRangeMake(30, 30, 30);
         [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
