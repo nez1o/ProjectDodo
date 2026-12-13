@@ -30,7 +30,7 @@ for f in "$N"/dm/gfx/nvn/*.c "$N"/dm/gfx/nvn/*.m "$N"/dm/gfx/nvn/*.S "$N"/dm/gfx
 done
 {
     echo "=== summary: $ok compiled, ${#bad[@]} failed"
-    for f in "${bad[@]}"; do echo "failed: $f"; done
+    for f in ${bad[@]+"${bad[@]}"}; do echo "failed: $f"; done
     echo "=== what the layer needs from its host: a trial link of what compiled, every undefined symbol"
     xcrun -sdk iphoneos clang "${FLAGS[@]}" -dynamiclib -o "$W/trial.dylib" "$W"/obj/*.o -lz -lc++ \
         -framework Foundation -framework Metal -framework MetalFX -framework QuartzCore -framework IOKit \
