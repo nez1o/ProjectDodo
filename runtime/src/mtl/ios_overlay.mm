@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 #include "../config.h"
@@ -100,6 +101,17 @@ uint64_t g_fps_n0 = 0;
         CGContextSetRGBStrokeColor(ctx, 1, 1, 1, MIN(1.0, o.alpha * 2.2));
         CGContextSetLineWidth(ctx, MAX(1.0, r * 0.06));
         CGContextStrokeEllipseInRect(ctx, CGRectInset(box, r * 0.03, r * 0.03));
+        // The settings gear (touch_layout.cpp: top centre, between - and +) has no letters: a gear symbol on it
+        if (!o.label && std::fabs(o.x - 0.5f) < 0.01f && o.y < 0.15f && o.r < 0.06f) {
+            NSDictionary* gattr = @{
+                NSFontAttributeName : [UIFont systemFontOfSize:r * 1.2 weight:UIFontWeightBold],
+                NSForegroundColorAttributeName : [UIColor colorWithWhite:1 alpha:MIN(1.0, o.alpha * 3.5)],
+            };
+            NSString* gear = @"\u2699\uFE0E";
+            const CGSize gs = [gear sizeWithAttributes:gattr];
+            [gear drawAtPoint:CGPointMake(cx - gs.width / 2, cy - gs.height / 2) withAttributes:gattr];
+            continue;
+        }
         if (!o.label) continue;
         char text[3] = {};
         for (int c = 0; c < 2; c++) {
