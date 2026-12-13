@@ -11,7 +11,7 @@ VER=${1:-dev}
 SDL3=${SDL3:-3.4.16}           # as tools/setup_acnh.py
 VK_HEADERS=${VK_HEADERS:-1.4.357}
 MVK=${MVK:-v1.4.2}             # MoltenVK, as the macOS package's
-IOS_MIN=16.0
+IOS_MIN=26.0                   # nxnative's Metal layer (Metal 4: MTL4Compiler), the Metal backend
 W=$PWD/private/ios
 OUT=$PWD/private/release
 mkdir -p "$W" "$OUT"

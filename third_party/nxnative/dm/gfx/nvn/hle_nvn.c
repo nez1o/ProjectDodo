@@ -121,6 +121,7 @@ HLE_FORCE("nvnBootstrapLoader", "the NVN graphics API is replaced wholesale with
           void *, h_nvnBootstrapLoader, const char *name) { return nvn_lookup(name); }
 
 // ---------- Boolean parameters: Switch callers do not extend them, only look at the low 8 bits ----------
+void nx_nxn_guest_call4(uint64_t fn, uint64_t a, uint64_t b, uint64_t c, uint64_t d);   // Dodo: the game's callbacks are guest code (runtime/src/mtl/nxn_bridge.cpp)
 #define B(x) ((x) & 0xff)
 
 #include "nvn_obj.h"
@@ -1390,7 +1391,7 @@ static void ctl_put(cmd_t *o, uint64_t e) {
     uint32_t need = e & CTL_LAST ? 8 : 16;
     for (int tries = 0; !o->ctl_mem || o->ctl_size - o->ctl_used < need; tries++) {
         if (!o->cb || tries == 2) { ctl_set(o, ctlseg_take(), CTLSEG_SZ); break; }
-        o->cb((NVNcommandBuffer *)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_CONTROL_MEMORY, need, o->cb_data);
+        nx_nxn_guest_call4((uint64_t)o->cb, (uint64_t)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_CONTROL_MEMORY, (uint64_t)need, (uint64_t)o->cb_data);   // Dodo: guest code
     }
     uint8_t *p = o->ctl_mem + o->ctl_used;
     // ctlseg_take aborts on allocation failure; otherwise the loop requires non-null ctl_mem with room for this entry. The analyzer loses the allocator's check in the SBT test.
@@ -1422,7 +1423,7 @@ static __attribute__((noinline, cold)) uint8_t *cmd_alloc_slow(cmd_t *o, uint32_
         if (cs_on()) { pthread_mutex_lock(&g_cs_mu); g_cs.cbs++; pthread_mutex_unlock(&g_cs_mu); }
         { static int cblog = -1; if (cblog < 0) cblog = getenv("DM_NVN_CBLOG") != NULL; static uint64_t ncb;
           if (cblog && (++ncb <= 40 || ncb % 1000 == 0)) LOG("[nvn] command memory callback #%llu cmd=%p need %u (used in this segment %ld)", (unsigned long long)ncb, (void *)o, size, o->cur && o->end ? (long)(o->cur - (o->end - 1)) : -1L); }
-        o->cb((NVNcommandBuffer *)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, size, o->cb_data);
+        nx_nxn_guest_call4((uint64_t)o->cb, (uint64_t)o, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, (uint64_t)size, (uint64_t)o->cb_data);   // Dodo: guest code
     }
     if (cs_on()) { pthread_mutex_lock(&g_cs_mu); g_cs.bytes += size; g_cs.recs++; pthread_mutex_unlock(&g_cs_mu); }
     uint8_t *p = o->cur; o->cur += size; o->used += size; put_hdr(p, 0, size);

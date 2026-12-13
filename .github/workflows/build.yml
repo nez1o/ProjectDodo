@@ -99,7 +99,7 @@ jobs:
   ios:
     name: iOS arm64
     needs: version
-    runs-on: macos-15  # Xcode with the iOS SDK
+    runs-on: macos-26  # Xcode 26: the iOS 26 SDK (Metal 4, nxnative's layer)
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
