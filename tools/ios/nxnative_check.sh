@@ -10,10 +10,6 @@ LOG=$PWD/private/ios/nxnative_check.log
 IOS_MIN=26.0
 mkdir -p "$W/obj" "$W/msl"
 : > "$LOG"
-# The newest Xcode on the runner: nvn_mtl.m uses MetalFX API from the newest SDK (MTL4FXTemporalScaler content offsets).
-ls -d /Applications/Xcode*.app | tee -a "$LOG"
-NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
-[ -n "$NEWEST" ] && sudo xcode-select -s "$NEWEST"
 xcodebuild -version | tee -a "$LOG"
 SDK=$(xcrun -sdk iphoneos --show-sdk-path)
 # The host's own Metal shaders, compiled into a header (as nxnative's Makefile does for MSL_SDK=iphoneos).
