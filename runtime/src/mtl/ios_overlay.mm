@@ -1,6 +1,7 @@
 // The touch controls drawn over the Metal backend's picture (iOS, [video] backend = metal). Vulkan draws them in its
 // present pass (nvn_present.cpp); nxnative presents on its own, so here a Core Animation layer above the CAMetalLayer
-// draws the same shapes (platform_ios_touch.cpp touch_overlay) about 30 times a second on the main thread.
+// draws the same shapes (platform_ios_touch.cpp touch_overlay) at 60 Hz (redrawn only when they change) on the main thread.
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 
@@ -13,6 +14,8 @@
 
 // nxn_host.c: frames nxnative has presented (counted at present_enqueue)
 extern "C" uint64_t nx_nxn_present_count(void);
+// ui/ui_metal.mm (only with Dear ImGui): the settings screen drawn into the layer above this one
+extern "C" __attribute__((weak)) void nx_ui_metal_tick(void* layer);
 
 namespace {
 constexpr size_t kMax = 64;
@@ -25,6 +28,7 @@ uint64_t g_fps_n0 = 0;
 
 @interface NxOverlayDrawer : NSObject <CALayerDelegate>
 @property(nonatomic, strong) CALayer* layer;
+@property(nonatomic, strong) CAMetalLayer* ui;  // the settings screen, above the controls
 @end
 
 @implementation NxOverlayDrawer
@@ -38,15 +42,20 @@ uint64_t g_fps_n0 = 0;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         self.layer.frame = want;
+        self.ui.frame = want;
+        self.ui.drawableSize = CGSizeMake(want.size.width * self.ui.contentsScale, want.size.height * self.ui.contentsScale);
         [CATransaction commit];
     }
-    if (parent && parent.sublayers.lastObject != self.layer) {  // something was added above it: back on top
+    if (parent && parent.sublayers.lastObject != self.ui) {  // something was added above them: back on top
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         [self.layer removeFromSuperlayer];
+        [self.ui removeFromSuperlayer];
         [parent addSublayer:self.layer];
+        [parent addSublayer:self.ui];
         [CATransaction commit];
     }
+    if (nx_ui_metal_tick) nx_ui_metal_tick((__bridge void*)self.ui);
     int fps = -1;
     if (nx::config_show_fps()) {  // presents over the last half second
         const CFTimeInterval now = CACurrentMediaTime();
@@ -140,8 +149,17 @@ extern "C" void nx_ios_overlay_start(void* metal_layer) {
         drawer.layer = l;
         [parent addSublayer:l];
         l.frame = host.frame;
+        CAMetalLayer* ui = [CAMetalLayer layer];
+        ui.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        ui.opaque = NO;
+        ui.hidden = YES;
+        ui.contentsScale = l.contentsScale;
+        ui.zPosition = 1001;
+        ui.delegate = drawer;  // no implicit animations
+        drawer.ui = ui;
+        [parent addSublayer:ui];
         CADisplayLink* link = [CADisplayLink displayLinkWithTarget:drawer selector:@selector(tick:)];
-        link.preferredFrameRateRange = CAFrameRateRangeMake(30, 30, 30);
+        link.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
         [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         nx::log("metal: touch controls drawn over the picture");
     });
