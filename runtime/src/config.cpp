@@ -159,6 +159,7 @@ const Mapping kMappings[] = {
     {"video.temporal", "NX_TEMPORAL", off_empty, false},  // fsr / dlaa (nvn_temporal.cpp): read live
     {"video.anisotropy", "NX_ANISOTROPY", game_empty, true},  // 2 .. 16 (nvn_sampler.cpp)
     {"video.gpu", "NX_GPU", auto_empty, true},
+    {"video.backend", "NX_GPU_BACKEND", auto_empty, true},  // metal: iOS, nxnative's NVN layer (mtl/nxn_bridge.cpp)
     {"video.frame_rate", "NX_PRESENT_INTERVAL", interval, true},
     {"video.frame_rate", "NX_NATIVE60", native60, true},
     {"video.frame_rate", "NX_SPEEDFIX", speedfix, true},

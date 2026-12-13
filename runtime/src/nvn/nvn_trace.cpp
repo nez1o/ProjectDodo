@@ -19,6 +19,9 @@
 
 #include "nvn.h"
 #include "platform.h"
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
 
 namespace nx {
 
@@ -86,6 +89,9 @@ bool driver_serves(const std::string& name) {
 
 uint64_t proc_address(CPU& c, const std::string& name) {
     if (name.empty()) return 0;
+#if NX_IOS
+    if (nxn::active()) return nxn::proc_address(name);  // [video] backend = metal: nxnative's NVN layer (mtl/nxn_bridge.cpp)
+#endif
     static const bool note_all = std::getenv("NX_NVN_REAL") != nullptr;  // record every proc's driver address
     if (note_all) nvn::real_proc_slow(c, name.c_str());
     if (hle_lookup(name.c_str())) return hle_address(name.c_str());

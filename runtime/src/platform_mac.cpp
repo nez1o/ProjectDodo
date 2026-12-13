@@ -72,6 +72,9 @@
 #if NX_METAL
 #include "mtl/mtl_shaders.h"
 #endif
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
 
@@ -259,6 +262,9 @@ uint64_t read_at(FILE* f, int64_t off, void* buf, uint64_t size) {
     if (size > uint64_t(SSIZE_MAX)) return 0;  // the game passes -1 as "everything": fread read nothing
     int fd = fileno(f);
     uint64_t done = 0;
+#if NX_IOS
+    nx::nxn::write_prepare(buf, size_t(size));  // the kernel's write into a page the Metal backend protects fails (EFAULT)
+#endif
     while (done < size) {
         ssize_t n = pread(fd, static_cast<uint8_t*>(buf) + done, size_t(size - done), off + int64_t(done));
         if (n < 0 && errno == EINTR) continue;
@@ -957,6 +963,14 @@ namespace {
 
 void crash_handler(int sig, siginfo_t* info, void* uc) {
     if ((sig == SIGSEGV || sig == SIGBUS) && nx::plat::write_watch_fault(info->si_addr)) return;  // write_watch.cpp
+#if NX_IOS
+    // The Metal backend's write-protected texture pages (nxnative's nvn_dirty.c): a store into one marks it written and
+    // makes it writable, and the store retries. ESR's WnR bit: a write.
+    if (sig == SIGSEGV || sig == SIGBUS) {
+        const uint64_t esr = static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__esr;
+        if (nx::nxn::fault(info->si_addr, (esr >> 6) & 1, uc)) return;
+    }
+#endif
     const auto* m = static_cast<ucontext_t*>(uc)->uc_mcontext;
     Dl_info d{};
     uint64_t pc = m->__ss.__pc;

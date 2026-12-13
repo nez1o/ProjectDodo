@@ -667,8 +667,32 @@ elseif(APPLE)
         target_sources(${NX_GAME} PRIVATE runtime/src/mtl/mtl_check.mm runtime/src/platform_ios_touch.cpp)
         target_compile_definitions(${NX_GAME} PRIVATE NX_METAL=1)
         target_link_libraries(${NX_GAME} PRIVATE nx_mtl)
+        # nxnative's NVN -> Metal layer ([video] backend = metal; runtime/src/mtl/nxn_bridge.cpp, docs/NATIVE_METAL.md):
+        # its sources as they are (third_party/nxnative, MIT), its own Metal shaders compiled into a header at build
+        # time (host_msl.py, as its Makefile does), and the bridge from the recompiled game's registers.
+        enable_language(OBJC)
+        enable_language(ASM)
+        set(NXN ${CMAKE_SOURCE_DIR}/third_party/nxnative/dm)
+        file(GLOB NXN_SOURCES ${NXN}/gfx/nvn/*.c ${NXN}/gfx/nvn/*.m ${NXN}/gfx/nvn/*.S ${NXN}/gfx/tex/*.c ${NXN}/gfx/tex/*.m)
+        file(GLOB NXN_MSL ${NXN}/gfx/msl/*.metal)
+        set(NXN_GEN ${CMAKE_BINARY_DIR}/nxn_msl)
+        add_custom_command(OUTPUT ${NXN_GEN}/host_msl_gen.h
+            COMMAND python3 ${NXN}/gfx/tools/host_msl.py --sdk iphoneos --min ${CMAKE_OSX_DEPLOYMENT_TARGET}
+                    ${NXN_GEN}/host_msl_gen.h ${NXN_MSL}
+            DEPENDS ${NXN_MSL} ${NXN}/gfx/tools/host_msl.py
+            COMMENT "nxnative's Metal shaders for iphoneos")
+        add_custom_target(nxn_msl DEPENDS ${NXN_GEN}/host_msl_gen.h)
+        add_dependencies(${NX_GAME} nxn_msl)
+        set_source_files_properties(${NXN_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "-w;-fobjc-arc;-fno-lto"
+            INCLUDE_DIRECTORIES "${NXN}/gfx/nvn/include;${CMAKE_SOURCE_DIR}/third_party/nxnative/gen;${NXN_GEN}")
+        target_sources(${NX_GAME} PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp)
+        set_source_files_properties(runtime/src/mtl/nxn_host.c PROPERTIES
+            INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/nxnative/gen")
         target_link_libraries(${NX_GAME} PRIVATE "-framework Foundation" "-framework UIKit" "-framework Metal"
-            "-framework QuartzCore" "-framework GameController" "-framework AVFoundation" "-framework CoreHaptics")
+            "-framework QuartzCore" "-framework GameController" "-framework AVFoundation" "-framework CoreHaptics"
+            "-framework MetalFX" "-framework CoreGraphics" "-framework ImageIO" "-framework UniformTypeIdentifiers"
+            "-framework IOKit" "-framework CoreFoundation" z)
     endif()
     if(NX_GAME_FROM_FOLDER)
         # The runtime's calls (NX_GAME_API) exported to game/macos-arm64/lib<game>_game.dylib, which resolves them at
