@@ -80,6 +80,12 @@
             <string>ExtendedGamepad</string>
         </dict>
     </array>
+    <!-- Game Mode (iOS 18+): the game gets CPU and GPU priority, background work is held back, controllers and
+         AirPods get lower latency. iOS turns it on for full-screen apps in the games category that ask for it. -->
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>GCSupportsGameMode</key>
+    <true/>
     <key>UIApplicationSupportsIndirectInputEvents</key>
     <true/>
     <key>ITSAppUsesNonExemptEncryption</key>
