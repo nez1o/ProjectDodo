@@ -101,7 +101,14 @@ bool active() {
         if (const char* pi = std::getenv("NX_PRESENT_INTERVAL"); pi && std::string(pi) == "1") setenv("DM_PRESENT_INTERVAL", "display", 0);
         // metal/env.txt: nxnative's own settings (KEY=VALUE a line, # comments), as NX2Apple's settings screen sets
         // them, e.g. DM_NVN_TEX_MIP_SKIP=1 (its "Texture quality: Recommended"). The environment wins.
-        if (FILE* f = std::fopen((root + "/env.txt").c_str(), "r")) {
+        // Read from metal/env.txt and metal/dm/env.txt (where NX2Apple keeps its own).
+        bool env_found = false;
+        for (const char* at : {"/env.txt", "/dm/env.txt"}) {
+        FILE* f = std::fopen((root + at).c_str(), "r");
+        if (!f) continue;
+        env_found = true;
+        log("metal: settings from %s%s", root.c_str(), at);
+        {
             char line[1024];
             while (std::fgets(line, sizeof line, f)) {
                 std::string l(line);
@@ -113,6 +120,8 @@ bool active() {
             }
             std::fclose(f);
         }
+        }
+        if (!env_found) log("metal: no env.txt in %s or %s/dm (nxnative settings: defaults)", root.c_str(), root.c_str());
         log("metal: graphics through nxnative's NVN -> Metal layer (data in %s)", root.c_str());
         return true;
     }();
