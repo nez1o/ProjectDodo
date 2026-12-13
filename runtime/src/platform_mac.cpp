@@ -496,6 +496,11 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
 PadKeys g_keys;
 static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
 
+#if NX_IOS
+void ios_touch_event(const SDL_Event& e);  // platform_ios_touch.cpp (this file is inside nx::plat here)
+void ios_touch_pad(PadState& p);
+#endif
+
 static void sample_input() {
     const InputOptions& opt = input_options();
     PadState players[kMaxPlayers];
@@ -930,10 +935,6 @@ void thread_cpu_watch() {
 
 #if NX_IOS
 namespace nx::nvn { void vk_background(bool entering); }  // nvn_vk.cpp
-namespace nx::plat {
-void ios_touch_event(const SDL_Event& e);  // platform_ios_touch.cpp
-void ios_touch_pad(PadState& p);
-}  // namespace nx::plat
 
 namespace {
 // SDL calls an event watch inside UIKit's own callback (the event queue is read too late: iOS may have suspended
