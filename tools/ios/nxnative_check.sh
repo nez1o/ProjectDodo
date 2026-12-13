@@ -31,7 +31,9 @@ done
 {
     echo "=== summary: $ok compiled, ${#bad[@]} failed"
     for f in "${bad[@]}"; do echo "failed: $f"; done
-    echo "=== undefined symbols the layer needs from its host (nm of what compiled)"
-    nm -u "$W"/obj/*.o 2>/dev/null | grep -E '^\s*_dm_|^\s*_g_' | sort -u
+    echo "=== what the layer needs from its host: a trial link of what compiled, every undefined symbol"
+    xcrun -sdk iphoneos clang "${FLAGS[@]}" -dynamiclib -o "$W/trial.dylib" "$W"/obj/*.o -lz -lc++ \
+        -framework Foundation -framework Metal -framework MetalFX -framework QuartzCore -framework IOKit \
+        -framework CoreFoundation -framework UIKit 2>&1 | grep -E '^ +"_' | sed 's/^ *"\(_[^"]*\)".*/\1/' | sort -u
 } | tee -a "$LOG"
 exit 0
