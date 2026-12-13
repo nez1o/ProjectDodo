@@ -69,3 +69,8 @@ void dm_vi_frame_queued(uint64_t frame, uint64_t at, uint64_t target, uint64_t p
 }
 void dm_vi_frame_ticket(uint64_t frame, uint64_t presented) { (void)frame, (void)presented; }
 void dm_vi_layer_crop(int c[4]) { c[0] = c[1] = c[2] = c[3] = 0; }
+
+// The FPS counter over the Metal picture (ios_overlay.mm): frames presented
+static _Atomic uint64_t g_presents;
+void nx_nxn_presented(void) { atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed); }
+uint64_t nx_nxn_present_count(void) { return atomic_load_explicit(&g_presents, memory_order_relaxed); }

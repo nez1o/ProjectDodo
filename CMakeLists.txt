@@ -686,7 +686,7 @@ elseif(APPLE)
         set_source_files_properties(${NXN_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-w;-fobjc-arc;-fno-lto"
             INCLUDE_DIRECTORIES "${NXN}/gfx/nvn/include;${CMAKE_SOURCE_DIR}/third_party/nxnative/gen;${NXN_GEN}")
-        target_sources(${NX_GAME} PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp)
+        target_sources(${NX_GAME} PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp runtime/src/mtl/ios_overlay.mm)
         set_source_files_properties(runtime/src/mtl/nxn_host.c PROPERTIES
             INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/nxnative/gen")
         target_link_libraries(${NX_GAME} PRIVATE "-framework Foundation" "-framework UIKit" "-framework Metal"

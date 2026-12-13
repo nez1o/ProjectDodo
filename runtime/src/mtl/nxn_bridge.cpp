@@ -32,7 +32,12 @@ int nx_nxn_fault(void* addr, int is_write, void* uc);
 extern const struct mach_header_64 __dso_handle;
 
 void nx_nxn_log_line(const char* line) { nx::log("%s", line); }
-void* nx_nxn_metal_layer(void) { return nx::plat::create_window(); }
+void nx_ios_overlay_start(void* metal_layer);  // ios_overlay.mm: the touch controls and FPS over the picture
+void* nx_nxn_metal_layer(void) {
+    void* layer = nx::plat::create_window();
+    nx_ios_overlay_start(layer);
+    return layer;
+}
 
 // hle_nvn.c's command memory callback (nvnCommandBufferSetMemoryCallback): the game's function, at a guest address.
 void nx_nxn_guest_call4(uint64_t fn, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
