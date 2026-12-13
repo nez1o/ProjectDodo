@@ -564,6 +564,9 @@ static void sample_input() {
     if (focused && nx::ui::ui_visible()) nx::ui::amiibo_importer_poll();
     nx::nfp_host::poll();
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
+#if NX_IOS
+    nx::plat::ios_touch_pad(p);  // the drawn touch controls, and their gear
+#endif
     ui_keys &= ~p.buttons;
     p.buttons |= ui_keys;
     bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
@@ -927,6 +930,10 @@ void thread_cpu_watch() {
 
 #if NX_IOS
 namespace nx::nvn { void vk_background(bool entering); }  // nvn_vk.cpp
+namespace nx::plat {
+void ios_touch_event(const SDL_Event& e);  // platform_ios_touch.cpp
+void ios_touch_pad(PadState& p);
+}  // namespace nx::plat
 
 namespace {
 // SDL calls an event watch inside UIKit's own callback (the event queue is read too late: iOS may have suspended
@@ -1023,6 +1030,9 @@ int main(int argc, char** argv) {
         }
     }
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    // Fingers go to the drawn touch controls (platform_ios_touch.cpp), not to SDL's mouse: a finger on a button must not
+    // also touch the game's screen.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // the first swipe up only shows it: no leaving by accident
     SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");     // sound with the silent switch on, like a game
 #else
@@ -1071,6 +1081,9 @@ int main(int argc, char** argv) {
         SDL_PumpEvents();
         while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
             nx::ui::ui_event(e);
+#if NX_IOS
+            nx::plat::ios_touch_event(e);
+#endif
             switch (e.type) {
             case SDL_EVENT_QUIT:
                 nx::log("platform: quit requested (window closed / Cmd-Q)");
