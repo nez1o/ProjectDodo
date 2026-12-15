@@ -2369,6 +2369,21 @@ local function scroll(node, passed)
         node.pageTo = if y == node.pageTo then nil else node.pageTo
         return
     end
+    -- A finger dragged on the touch screen moves a scroll with it (as on a phone); the cursor stays where it was
+    local touch = if top() == of then of.pad.pointer else nil
+    if not node.ring and touch then
+        local last = node.touchY
+        node.touchY = touch.y
+        if last then
+            node.free = focused or true
+            if last ~= touch.y then
+                moveContent(node, plain(content.props.y, 0) - node.start + (touch.y - last))
+            end
+            return
+        end
+    else
+        node.touchY = nil
+    end
     local _, up = of:stick("right")
     if not node.ring and top() == of and math.abs(up) > STICK_STILL then
         node.free = focused or true -- until the cursor goes to another
@@ -2709,6 +2724,9 @@ types.AmiiboStationBGPage.manipulateImpl:before(function(page, frame)
             for i, name in { "left", "right" } do
                 pad[name] = { x = input.sticks[i - 1][0], y = input.sticks[i - 1][1] }
             end
+            -- The finger on the touch screen: pointerPos holds floats, in layout units from the middle, up positive
+            local at = input._address
+            pad.pointer = if input.pointerDown then { x = mem.read("f32", at + 0x28), y = mem.read("f32", at + 0x2c) } else nil
         end
     end
 end)
