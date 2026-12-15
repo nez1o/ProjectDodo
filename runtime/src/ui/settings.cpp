@@ -1970,9 +1970,9 @@ void page_mods() {
 // PgUp / PgDn page buttons, "(Esc)" on the resume button); with a controller its buttons are.
 // A finger dragged over a list scrolls it, as on any phone (ImGui alone scrolls with a wheel or the bar, so on a touch
 // screen the rows below the first screenful could not be reached). Past a few pixels the press is no longer a tap:
-// the item under the finger lets go, so lifting it does not press a button or open a list. Phones only.
+// the item under the finger lets go, so lifting it does not press a button or open a list. Phones only (Android, iOS).
 void drag_scroll(bool horizontal) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || NX_IOS
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || g_slider_held) return;
     if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
     const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 12.0f * g_scale);
