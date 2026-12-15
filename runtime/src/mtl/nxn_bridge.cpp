@@ -132,6 +132,12 @@ uint64_t proc_address(const std::string& name) {
     static const std::unordered_map<std::string, HleFn> bridges = [] {
         std::unordered_map<std::string, HleFn> m;
         for (const Bridge& b : kBridges) m[b.name] = b.fn;
+        // A present counts a frame (g_frame), as the Vulkan path does in nvn_queue.cpp: mods' onFrame, touch sampling and
+        // scripted input wait for it to move, so without this they run once and then never again.
+        m["nvnQueuePresentTexture"] = [](CPU& c) {
+            b_nvnQueuePresentTexture(c);
+            g_frame++;
+        };
         return m;
     }();
     // The two that hand out procs: ours, so that what they hand out is a bridge too (nxnative's give native pointers).
