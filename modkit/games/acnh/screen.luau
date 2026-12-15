@@ -2369,20 +2369,32 @@ local function scroll(node, passed)
         node.pageTo = if y == node.pageTo then nil else node.pageTo
         return
     end
-    -- A finger dragged on the touch screen moves a scroll with it (as on a phone); the cursor stays where it was
+    -- A finger dragged on the touch screen moves a scroll with it, and a flick goes on gliding when it lifts, slowing
+    -- down as a phone's lists do, until a touch stops it or it reaches an end; the cursor stays where it was
     local touch = if top() == of then of.pad.pointer else nil
     if not node.ring and touch then
         local last = node.touchY
         node.touchY = touch.y
         if last then
             node.free = focused or true
-            if last ~= touch.y then
-                moveContent(node, plain(content.props.y, 0) - node.start + (touch.y - last))
+            local moved = touch.y - last
+            node.glide = (node.glide or 0) * 0.6 + moved / math.max(passed, 1 / 240) * 0.4
+            if moved ~= 0 then
+                moveContent(node, plain(content.props.y, 0) - node.start + moved)
             end
             return
         end
-    else
+        node.glide = nil
+    elseif not node.ring then
         node.touchY = nil
+        local speed = node.glide
+        if speed and node.free == (focused or true) and math.abs(speed) > 45 then
+            local before = plain(content.props.y, 0)
+            moveContent(node, before - node.start + speed * passed)
+            node.glide = if plain(content.props.y, 0) == before then nil else speed * math.exp(-2 * passed)
+            return
+        end
+        node.glide = nil
     end
     local _, up = of:stick("right")
     if not node.ring and top() == of and math.abs(up) > STICK_STILL then

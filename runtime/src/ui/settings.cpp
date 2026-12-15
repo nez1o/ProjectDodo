@@ -1973,14 +1973,40 @@ void page_mods() {
 // the item under the finger lets go, so lifting it does not press a button or open a list. Phones only (Android, iOS).
 void drag_scroll(bool horizontal) {
 #if defined(__ANDROID__) || NX_IOS
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || g_slider_held) return;
-    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
-    const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 12.0f * g_scale);
-    if (horizontal ? d.x == 0 : d.y == 0) return;
+    // As a phone's lists: the page follows the finger, and a flick goes on gliding when the finger lifts, slowing down
+    // (iOS's normal deceleration), until a touch stops it or it reaches an end. The glide's speed is kept per window.
     ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::GetActiveID() != 0) ImGui::ClearActiveID();
-    if (horizontal) ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseDelta.x);
-    else ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
+    ImGuiStorage* store = ImGui::GetStateStorage();
+    const ImGuiID id = ImGui::GetID(horizontal ? "##glide_x" : "##glide_y");
+    float v = store->GetFloat(id, 0.0f);  // pixels a second the content moves under the finger's direction
+    const float dt = std::clamp(io.DeltaTime, 1.0f / 240, 1.0f / 15);
+    const float at = horizontal ? ImGui::GetScrollX() : ImGui::GetScrollY();
+    const float most = horizontal ? ImGui::GetScrollMaxX() : ImGui::GetScrollMaxY();
+    auto set = [&](float to) { horizontal ? ImGui::SetScrollX(to) : ImGui::SetScrollY(to); };
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (g_slider_held ||
+            !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+            store->SetFloat(id, 0.0f);
+            return;
+        }
+        const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 12.0f * g_scale);
+        if (horizontal ? d.x == 0 : d.y == 0) {  // a touch, not a drag yet: it stops a glide
+            store->SetFloat(id, 0.0f);
+            return;
+        }
+        if (ImGui::GetActiveID() != 0) ImGui::ClearActiveID();
+        const float moved = horizontal ? io.MouseDelta.x : io.MouseDelta.y;
+        set(at - moved);
+        v = v * 0.6f + (moved / dt) * 0.4f;  // the finger's speed over the last few frames
+        store->SetFloat(id, v);
+        return;
+    }
+    if (std::fabs(v) < 30.0f * g_scale || (v > 0 && at <= 0) || (v < 0 && at >= most)) {
+        store->SetFloat(id, 0.0f);
+        return;
+    }
+    set(std::clamp(at - v * dt, 0.0f, most));
+    store->SetFloat(id, v * std::exp(-2.0f * dt));
 #else
     (void)horizontal;
 #endif
