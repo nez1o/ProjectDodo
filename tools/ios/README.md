@@ -8,8 +8,9 @@ comes from your own copy, prepared on your computer like the desktop game folder
 busy places; with the Metal backend (section 5) it stays smooth there. `nx.log` in the app's folder (Files app) says
 what happened.
 
-Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 16+, a
-controller paired with it (the game has no touch controls), and a computer with the prepared game folder.
+Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 16+ and a
+computer with the prepared game folder. The touch controls are drawn over the picture (`touch_layout.cpp`, as on
+Android; `platform_ios_touch.cpp`) and hide while a paired controller is in use.
 
 ## 1. The game library (on the computer)
 
