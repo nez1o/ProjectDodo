@@ -20,6 +20,9 @@
 #include "ini_key.h"
 #include "platform.h"
 #include "save_storage.h"
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
 
 #if !defined(_WIN32)
 extern char** environ;
@@ -366,6 +369,12 @@ void config_apply() {
             set_env_default(m.env, v);
         }
     }
+#if NX_IOS
+    // iOS, [video] backend unset or auto: the Metal backend when the app's metal/ folder fits this player, else Vulkan
+    // on MoltenVK (mtl/nxn_bridge.cpp default_backend). backend = vulkan keeps Vulkan; backend = metal forces Metal.
+    if (!std::getenv("NX_GPU_BACKEND"))
+        if (const std::string be = nxn::default_backend(); !be.empty()) set_env_default("NX_GPU_BACKEND", be);
+#endif
     // The fan translations are mods that go with their language, and only with it: pt-BR's replaces both Spanish
     // languages' texts and the Vietnamese one the Dutch texts, so left in game.mods (by an older setup or by hand) the
     // game showed Portuguese with Spanish chosen (#147). game.mods can list more, comma separated.

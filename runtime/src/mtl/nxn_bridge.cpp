@@ -15,12 +15,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
 #include <nx/runtime.h>
 
+#include "../../../third_party/nxnative/dm/gfx/nvn/dmsh_chain.h"
 #include "../nvn/nvn.h"
 #include "../platform.h"
 #include "nxn_bridge.h"
@@ -84,6 +86,24 @@ void unimplemented(CPU& c) {
 }
 
 }  // namespace
+
+std::string default_backend() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::u8path(plat::data_root() + "/metal");
+    const std::string lib = std::string("b-") + DMSH_CHAIN;  // nvn_mtl.m shmap_read: <DM_MSL_DIR>/b-<chain>[.img]
+    std::error_code ec;
+    if (!fs::is_regular_file(root / "dm" / "shader_map.tsv", ec)) {
+        log("metal: no metal/dm/shader_map.tsv in the app's folder: Vulkan on MoltenVK (tools/ios/README.md, section 5)");
+        return "";
+    }
+    if (!fs::is_regular_file(root / (lib + ".img"), ec) && !fs::is_directory(root / lib, ec)) {
+        log("metal: metal/ has no %s.img, the shader library of this player's nxnative (another nxnative commit made "
+            "it?): Vulkan on MoltenVK (tools/ios/README.md, section 5)", lib.c_str());
+        return "";
+    }
+    log("metal: metal/ fits this player (%s): the Metal backend", lib.c_str());
+    return "metal";
+}
 
 bool active() {
     static const bool on = [] {

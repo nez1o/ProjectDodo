@@ -513,7 +513,7 @@ bool button(const char* text, float width = 0) {
     return res;
 }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || NX_IOS
 // Settings > Controls > Edit layout (#42): the screen in small, with the on-screen buttons where they are drawn. A
 // finger drags a button, and the group it belongs to (the face buttons and the d-pad move as a whole), to where it
 // should be; input.touch_layout keeps the offsets (touch_layout.cpp). Reset puts every button back.
@@ -1497,16 +1497,20 @@ void page_controls() {
 #if defined(__ANDROID__)
     // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
     row("controls.swap_xy", "controls.swap_xy.desc", [&](float w) { toggle("input.swap_xy", false, w); });
-    // Phones: the on-screen controls instead of keyboard keys.
+#endif
+#if defined(__ANDROID__) || NX_IOS
+    // Phones: the on-screen controls (touch_layout.cpp; platform_android_input.cpp, platform_ios_touch.cpp).
     row("controls.touch", "controls.touch.desc", [&](float w) { toggle("input.touch_controls", true, w); });
     row("controls.touch_opacity", nullptr, [&](float w) { slider("input.touch_opacity", 10, 100, 60, "%d%%", w); });
     row("controls.touch_size", nullptr, [&](float w) { slider("input.touch_size", 50, 150, 100, "%d%%", w); });
     row("controls.touch_run", "controls.touch_run.desc", [&](float w) { toggle("input.touch_run", true, w); });
     row("controls.touch_stick_hide", "controls.touch_stick_hide.desc",
         [&](float w) { toggle("input.touch_stick_hide", false, w); });
+#if defined(__ANDROID__)
     // Dual-screen handhelds: the game's shortcuts on the other screen (SecondScreen.java), off by default.
     row("controls.second_screen", "controls.second_screen.desc",
         [&](float w) { toggle("input.second_screen", false, w); });
+#endif
     if (plat::touch_group(0)) {
         row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
             const ImVec2 d = ImGui::GetIO().DisplaySize;
@@ -1522,7 +1526,8 @@ void page_controls() {
         });
         if (g_touch_edit) touch_layout_editor();
     }
-#else
+#endif
+#if !defined(__ANDROID__)
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     ImGui::PushFont(nullptr);
     ImGui::TextUnformatted(tr("controls.keyboard"));

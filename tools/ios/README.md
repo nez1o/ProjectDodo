@@ -10,7 +10,8 @@ what happened.
 
 Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 16+ and a
 computer with the prepared game folder. The touch controls are drawn over the picture (`touch_layout.cpp`, as on
-Android; `platform_ios_touch.cpp`) and hide while a paired controller is in use.
+Android; `platform_ios_touch.cpp`) and hide while a paired controller is in use. Settings > Controls has their
+options, among them "Run with the stick" (the stick pushed past its ring also holds B): off, B alone runs.
 
 ## 1. The game library (on the computer)
 
@@ -47,17 +48,18 @@ Copy into the app's folder (Files app > On My iPhone > Dodo, or the Apple Device
 Files > Dodo) what the player reads from the game folder: `romfs` or `romfs.pak`, `spirv.pak`, `analysis`,
 `config.ini`, `mods`, and `user` for your saves. Not `game/` (the library is in the app). Then open Dodo.
 
-## 5. The Metal backend (faster, optional)
+## 5. The Metal backend (faster)
 
-By default the player draws through Vulkan on MoltenVK: it works, but in busy places (many objects on screen) the
-render thread cannot keep up with 60 FPS (docs/NATIVE_METAL.md, iPhone). `[video] backend = metal` in `config.ini`
-hands the game's NVN calls to nxnative's NVN -> Metal layer instead (`third_party/nxnative`,
-`runtime/src/mtl/nxn_bridge.cpp`), which skips both translations.
+The player draws through nxnative's NVN -> Metal layer (`third_party/nxnative`, `runtime/src/mtl/nxn_bridge.cpp`)
+when the app's folder has a `metal` folder made for its nxnative commit. Without one it draws through Vulkan on
+MoltenVK: that works, but in busy places (many objects on screen) the render thread cannot keep up with 60 FPS
+(docs/NATIVE_METAL.md, iPhone), and Metal skips both translations. `nx.log` says which one it chose and why.
+`[video] backend = vulkan` in `config.ini` keeps Vulkan; `backend = metal` forces Metal (the player then stops at start
+without its folder: "cannot read the shader map" in `nx.log`).
 
-It needs a `metal` folder in the app's folder, beside `romfs`: the shader library of your game (`b-<chain>.img`) and
-its tables (`dm/`: `shader_map.tsv`, `c1_full.tsv`, `cb_extent.tsv`, ...). Without it the player stops at start
-("cannot read the shader map" in `nx.log`). It is made from your own copy of the game: keep it to yourself.
-nxnative's own settings go in `metal/env.txt`, one `KEY=VALUE` a line.
+The `metal` folder goes in the app's folder, beside `romfs`: the shader library of your game (`b-<chain>.img`) and its
+tables (`dm/`: `shader_map.tsv`, `c1_full.tsv`, `cb_extent.tsv`, ...). It is made from your own copy of the game:
+keep it to yourself. nxnative's own settings go in `metal/env.txt`, one `KEY=VALUE` a line.
 
 A `metal` folder made for another player with the same nxnative commit works as it is (for example Project Horizons'
 iOS player): the two must have the same `third_party/nxnative/UPSTREAM_COMMIT` and the same `DMSH_CHAIN`
@@ -105,9 +107,8 @@ Components), Homebrew and an arm64 Python 3.12 or newer; your game as `.nsp` or 
 
    The `.img` must be named `b-` and the `DMSH_CHAIN` of `dmsh_chain.h`; if not, step 1 used another nxnative commit.
 
-4. **Onto the phone**: copy `metal` into Dodo's folder (Files app > On My iPhone > Dodo), beside `romfs`, and add
-   `backend = metal` under `[video]` in `config.ini`. `nx.log` then says "metal: graphics through nxnative's NVN ->
-   Metal layer". To go back to Vulkan, remove that line.
+4. **Onto the phone**: copy `metal` into Dodo's folder (Files app > On My iPhone > Dodo), beside `romfs`. From the next
+   start `nx.log` says "metal: metal/ fits this player" and "metal: graphics through nxnative's NVN -> Metal layer".
 
 Make it again when a new version of the player comes with another nxnative commit.
 
