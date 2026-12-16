@@ -103,6 +103,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      NX_REQUIRE_RUST: "0"  # iOS: built without Rust (tools/ios/package_ipa.sh)
     steps:
       - uses: actions/checkout@v7
         with:

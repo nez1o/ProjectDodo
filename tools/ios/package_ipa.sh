@@ -49,7 +49,9 @@ IMGUI=private/third_party/imgui
 
 echo "== player"
 B=$W/build
-cmake -S . -B "$B" "${IOS[@]}" -DNX_GAME=acnh -DNX_GEN_DIR="$B/no-gen" -DSDL3_DIR="$W/sdl/lib/cmake/SDL3" \
+# Rust off: rust/rust.cmake has no iOS target (on Apple it builds aarch64-apple-darwin); every Rust function has
+# its C++ twin, which the player uses then
+cmake -S . -B "$B" "${IOS[@]}" -DNX_RUST=OFF -DNX_GAME=acnh -DNX_GEN_DIR="$B/no-gen" -DSDL3_DIR="$W/sdl/lib/cmake/SDL3" \
       -DNX_VULKAN_INCLUDE="$VKH/include" -DNX_IOS_VERSION="$(echo "$VER" | sed -E 's/^v//; s/[^0-9.].*$//; s/^$/0.0.0/')"
 cmake --build "$B" --target acnh
 
