@@ -45,6 +45,70 @@ Copy into the app's folder (Files app > On My iPhone > Dodo, or the Apple Device
 Files > Dodo) what the player reads from the game folder: `romfs` or `romfs.pak`, `spirv.pak`, `analysis`,
 `config.ini`, `mods`, and `user` for your saves. Not `game/` (the library is in the app). Then open Dodo.
 
+## 5. The Metal backend (faster, optional)
+
+By default the player draws through Vulkan on MoltenVK: it works, but in busy places (many objects on screen) the
+render thread cannot keep up with 60 FPS (docs/NATIVE_METAL.md, iPhone). `[video] backend = metal` in `config.ini`
+hands the game's NVN calls to nxnative's NVN -> Metal layer instead (`third_party/nxnative`,
+`runtime/src/mtl/nxn_bridge.cpp`), which skips both translations.
+
+It needs a `metal` folder in the app's folder, beside `romfs`: the shader library of your game (`b-<chain>.img`) and
+its tables (`dm/`: `shader_map.tsv`, `c1_full.tsv`, `cb_extent.tsv`, ...). Without it the player stops at start
+("cannot read the shader map" in `nx.log`). It is made from your own copy of the game: keep it to yourself.
+nxnative's own settings go in `metal/env.txt`, one `KEY=VALUE` a line.
+
+A `metal` folder made for another player with the same nxnative commit works as it is (for example Project Horizons'
+iOS player): the two must have the same `third_party/nxnative/UPSTREAM_COMMIT` and the same `DMSH_CHAIN`
+(`third_party/nxnative/dm/gfx/nvn/dmsh_chain.h`). Copy it in the Files app from that app's folder to Dodo's.
+
+### Making `metal` on a Mac
+
+nxnative translates the shaders with Apple's Metal compiler, so this needs a Mac: not Windows or Linux. The folder is
+what nxnative's own build of the game puts in its IPA for the graphics, taken out of it.
+
+Needs: a Mac with Apple silicon, macOS 26.6 or newer, Xcode 27.2 with its iOS platform (Xcode > Settings >
+Components), Homebrew and an arm64 Python 3.12 or newer; your game as `.nsp` or `.xci` files (the base game and the
+3.0.3 update) and your `prod.keys`.
+
+1. **nxnative at the player's commit** (the one in `third_party/nxnative/UPSTREAM_COMMIT`, not nxnative's newest: the
+   player loads only the shader library of its own translation chain):
+
+   ```
+   sudo xcode-select -s /Applications/Xcode.app
+   xcodebuild -downloadComponent MetalToolchain
+   git clone https://github.com/seedds/nxnative.git && cd nxnative
+   git checkout <the commit in third_party/nxnative/UPSTREAM_COMMIT>
+   brew install xcodegen zstd glslang
+   python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+   ```
+
+   If a step fails, nxnative's `README.md` at that commit has its current setup.
+
+2. **Its IPA of the game**, without the game files (`metal` does not need them):
+
+   ```
+   python3 scripts/build_ipa_from_nsp.py <folder with the game's .nsp files> -k <path of prod.keys> --romfs separate
+   ```
+
+   The first build takes 30 to 60 minutes (every shader is translated and compiled) and needs about twice the game's
+   size plus 10 GB free. The IPA is written to the game's folder.
+
+3. **`metal` out of that IPA**: in its app (`Payload/<name>.app`), `msl/b-<chain>.img` is the shader library and `dm/`
+   holds the tables:
+
+   ```
+   mkdir ipa && cd ipa && unzip -q "<the IPA>"
+   mkdir -p metal && cp Payload/*.app/msl/b-*.img metal/ && cp -R Payload/*.app/dm metal/
+   ```
+
+   The `.img` must be named `b-` and the `DMSH_CHAIN` of `dmsh_chain.h`; if not, step 1 used another nxnative commit.
+
+4. **Onto the phone**: copy `metal` into Dodo's folder (Files app > On My iPhone > Dodo), beside `romfs`, and add
+   `backend = metal` under `[video]` in `config.ini`. `nx.log` then says "metal: graphics through nxnative's NVN ->
+   Metal layer". To go back to Vulkan, remove that line.
+
+Make it again when a new version of the player comes with another nxnative commit.
+
 ## How it differs from the desktop player
 
 - Memory (`runtime/src/memory.cpp`, `nx/cpu.h`, `nx/runtime.h`): an app signed with a free Apple ID has only a
