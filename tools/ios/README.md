@@ -4,8 +4,9 @@ Project Dodo's player on iOS: no Mac needed, a free Apple ID is enough. The app 
 built here (the `iOS arm64` job of `.github/workflows/build.yml`: `ACNHRecomp-<version>-iOS.ipa`); the game's code
 comes from your own copy, prepared on your computer like the desktop game folder.
 
-**Status: untested on a device.** It builds; the first runs on a phone will show what still fails. `nx.log` in the
-app's folder (Files app) says what happened.
+**Status:** played on an iPhone (v0.13.0-ios1, 2026-12-16). On the default Vulkan path (MoltenVK) it slows down in
+busy places; with the Metal backend (section 5) it stays smooth there. `nx.log` in the app's folder (Files app) says
+what happened.
 
 Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 16+, a
 controller paired with it (the game has no touch controls), and a computer with the prepared game folder.
