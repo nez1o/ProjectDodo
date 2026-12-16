@@ -99,7 +99,7 @@ jobs:
   ios:
     name: iOS arm64
     needs: version
-    runs-on: macos-26  # Xcode 26: the iOS 26 SDK (Metal 4, nxnative's layer)
+    runs-on: macos-15  # macos-26 runners are often out of capacity; the newest Xcode (26: iOS 26 SDK, Metal 4) is picked below
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
@@ -107,6 +107,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$x" ] || { echo "no Xcode 26 on this runner"; ls -d /Applications/Xcode*; exit 1; }
+          sudo xcode-select -s "$x"; xcodebuild -version
       - name: Tools
         run: brew install ninja
       - name: Package
