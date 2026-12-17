@@ -23,6 +23,13 @@ struct Rect {
 // group is not itself as wide as the screen: the edge rule moves it out by the width the target adds on that side.
 inline bool at_edge(float g, float half, float size) { return std::fabs(g) >= half * 0.88f && size < half * 0.6f; }
 
+// A member of a cluster that stays: a sibling (g_other) is not in the outer eighth itself, and the member sits close to
+// it (a fifth of the half width). Island Designer's D-pad hints at 21:9: the left key (bridges and inclines, at 93%) was
+// moved out alone, apart from the other keys. The footer's button hints, far from anything left in place, still go.
+inline bool in_cluster(float g, float g_other, float half) {
+    return std::fabs(g_other) < half * 0.88f && std::fabs(g - g_other) < half * 0.2f;
+}
+
 // At the very edge of the 16:9 layout (the footer's button hints at +-960): no key or list item of a panel sits there.
 inline bool at_outer_edge(float g, float half) { return std::fabs(g) >= half * 0.97f; }
 

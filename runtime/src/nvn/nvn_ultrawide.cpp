@@ -999,8 +999,69 @@ void pane_calculate(CPU& c) {
         if (r != g_panes.end() && !nested && std::fabs(pm00) > 1e-3f && std::fabs(pm11) > 1e-3f) {
             W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
             const float w = std::fabs(p->size[0] * pm00), h = std::fabs(p->size[1] * pm11);
-            if (hud || uwl::at_edge(gx, W, w)) shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
-            if (uwl::at_edge(gy, H, h)) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
+            // A row of tall stripes that together are as wide as the 16:9 layout (Island Designer's red curtain: eight
+            // 241-wide stripes, 1301 tall): the group is widened with the root, so the row covers the whole target.
+            {
+                const nn::util::IntrusiveListNode* head = &p->children;
+                int n = 0, stripes = 0;
+                float sum = 0.0f;
+                for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++) {
+                    const auto* s = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
+                    const float sw = std::fabs(s->size[0] * s->scale[0] * pm00), sh = std::fabs(s->size[1] * s->scale[1] * pm11);
+                    if (sh >= H * 2.0f && sw <= W * 0.6f) stripes++, sum += sw;
+                }
+                if (kx > 1.0f && stripes >= 4 && stripes * 4 >= n * 3 && sum >= W * 2.0f * 0.95f && std::fabs(gx) < W * 0.05f) {
+                    const float want[2] = {kx, 1.0f};
+                    follow(p, p->scale, fix.set, fix.base, want);
+                    static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
+                    static std::set<uint64_t> traced;
+                    if (trace && traced.insert(pane).second) {
+                        char name[25] = {};
+                        std::memcpy(name, p->name, 24);
+                        log("uwlayout stripes %llx: %s %d stripes, %.0f wide: x%.2f", (unsigned long long)pane, name,
+                            stripes, double(sum), double(kx));
+                    }
+                    return;
+                }
+                if (fix.set[0] | fix.set[1]) {  // widened before: the game's scale back
+                    const float one[2] = {1.0f, 1.0f};
+                    follow(p, p->scale, fix.set, fix.base, one);
+                    fix.set[0] = fix.set[1] = 0;
+                }
+            }
+            // A sibling right next to it that the rule leaves in place (Island Designer's D-pad hints: the left key at
+            // 93%, the others short of the edge): it stays with them rather than being moved out alone.
+            auto stays_with_sibling = [&](int axis, float g, float half) {
+                const float pm = axis == 0 ? pm00 : pm11, pg = parent->global_matrix[axis][3];
+                const nn::util::IntrusiveListNode* head = &parent->children;
+                int n = 0;
+                for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++) {
+                    const auto* s = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
+                    if (s == p) continue;
+                    const float gs = pg + pm * s->translate[axis];
+                    if (uwl::in_cluster(g, gs, half)) return true;
+                }
+                return false;
+            };
+            if (hud || (uwl::at_edge(gx, W, w) && !stays_with_sibling(0, gx, W)))
+                shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
+            if (uwl::at_edge(gy, H, h) && !stays_with_sibling(1, gy, H))
+                shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
+            static const bool trace_moves = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;  // each moved group, once
+            static std::set<uint64_t> moved;
+            if (trace_moves && (shift[0] != 0.0f || shift[1] != 0.0f) && moved.insert(pane).second) {
+                char n0[25] = {}, n1[25] = {}, n2[25] = {};
+                std::memcpy(n0, p->name, 24);
+                std::memcpy(n1, parent->name, 24);
+                if (parent->parent) std::memcpy(n2, parent->parent->name, 24);
+                log("uwlayout move %llx: %s at %.0f,%.0f size %.0fx%.0f base %02x hud %d | parent %s at %.0f,%.0f size "
+                    "%.0fx%.0f base %02x | grandparent %s at %.0f,%.0f", (unsigned long long)pane, n0, double(gx),
+                    double(gy), double(w), double(h), p->base_position, int(hud), n1,
+                    double(parent->global_matrix[0][3]), double(parent->global_matrix[1][3]), double(parent->size[0]),
+                    double(parent->size[1]), parent->base_position, n2,
+                    parent->parent ? double(parent->parent->global_matrix[0][3]) : 0.0,
+                    parent->parent ? double(parent->parent->global_matrix[1][3]) : 0.0);
+            }
         }
         // Left in place (#121), all but the HUD panes found by name above: a group under a pane named in NX_UW_KEEP;
         // while the game's keyboard is up, one short of the very edge (its keys: Backspace and Enter sit past 88%);
