@@ -890,6 +890,60 @@ void subtree_span(const Pane* p, bool y_axis, float& lo, float& hi, int depth, i
 }
 
 // main+27d4c0, nn::ui2d::Pane::Calculate(this = x0, DrawInfo&, CalculateContext&, bool), before its first instruction.
+// A cluster of hints moved out as one (Island Designer's D-pad hints: keys and icons in a few groups under a group in
+// the middle, the left key at 93% and the others short of the edge). Moving only the parts at the edge split it; this
+// moves the group holding them all. Its visible pictures and texts (4 levels), their places this frame without our
+// move of it (`moved`, in layout units): all in the outer quarter of one side (a part already moved out alone may
+// lie past it, up to the target's edge), at least one in the outer eighth, three
+// or more of them. Returns the side (-1 or 1), or 0. Called with g_pane_lock held.
+void cluster_span(const Pane* p, float& lo, float& hi, int& n, int depth, int& budget) {
+    const nn::util::IntrusiveListNode* head = &p->children;
+    for (const auto* node = head->next; node && node != head && budget > 0; node = node->next, budget--) {
+        const auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
+        const uint64_t vt = uint64_t(c->vtable) - kModuleBase;
+        const bool shown = (c->flags & 1) != 0;
+        if (shown && vt != kNullVtable && vt != kGameNullVtable) {
+            const float m = std::fabs(c->global_matrix[0][0]), at = c->global_matrix[0][3], half = std::fabs(c->size[0]) * m * 0.5f;
+            if (std::isfinite(at) && half < 2048.0f) lo = std::min(lo, at - half), hi = std::max(hi, at + half), n++;
+        }
+        if (shown && depth < 4) cluster_span(c, lo, hi, n, depth + 1, budget);
+    }
+}
+int cluster_side(const Pane* p, float moved, float W, float kx) {
+    float lo = 1e9f, hi = -1e9f;
+    int n = 0, budget = 64;
+    cluster_span(p, lo, hi, n, 0, budget);
+    if (n < 3 || budget <= 0) return 0;
+    lo -= moved, hi -= moved;
+    if (hi <= -W * 0.72f && lo >= -W * (kx + 0.05f) && lo <= -W * 0.88f) return -1;
+    if (lo >= W * 0.72f && hi <= W * (kx + 0.05f) && hi >= W * 0.88f) return 1;
+    return 0;
+}
+std::unordered_map<uint64_t, uint64_t> g_clusters;  // groups moved as one, and when (plat::monotonic_ns)
+bool in_moved_cluster(const Pane* p) {
+    int up = 0;
+    for (const Pane* a = p->parent; a && up < 8; a = a->parent, up++) {
+        const auto it = g_clusters.find(uint64_t(a));
+        if (it != g_clusters.end() && plat::monotonic_ns() - it->second < 500'000'000) return true;
+    }
+    return false;
+}
+
+// NX_UW_LAYOUT_TRACE: the siblings of a group the edge rule moved (what else is in its cluster), once.
+void trace_siblings(const Pane* p) {
+    const Pane* parent = p->parent;
+    const nn::util::IntrusiveListNode* head = &parent->children;
+    int n = 0;
+    for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++) {
+        const auto* s = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
+        char name[25] = {};
+        std::memcpy(name, s->name, 24);
+        log("uwlayout   sibling %s vt +%llx pos %.0f,%.0f size %.0fx%.0f global %.0f,%.0f", name,
+            (unsigned long long)(uint64_t(s->vtable) - kModuleBase), double(s->translate[0]), double(s->translate[1]),
+            double(s->size[0]), double(s->size[1]), double(s->global_matrix[0][3]), double(s->global_matrix[1][3]));
+    }
+}
+
 void pane_calculate(CPU& c) {
     static const bool off = std::getenv("NX_UW_LAYOUT") && std::getenv("NX_UW_LAYOUT")[0] == '0';
     const uint64_t pane = c.x[0];
@@ -1029,38 +1083,37 @@ void pane_calculate(CPU& c) {
                     fix.set[0] = fix.set[1] = 0;
                 }
             }
-            // A sibling right next to it that the rule leaves in place (Island Designer's D-pad hints: the left key at
-            // 93%, the others short of the edge): it stays with them rather than being moved out alone.
-            auto stays_with_sibling = [&](int axis, float g, float half) {
-                const float pm = axis == 0 ? pm00 : pm11, pg = parent->global_matrix[axis][3];
-                const nn::util::IntrusiveListNode* head = &parent->children;
-                int n = 0;
-                for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++) {
-                    const auto* s = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
-                    if (s == p) continue;
-                    const float gs = pg + pm * s->translate[axis];
-                    if (uwl::in_cluster(g, gs, half)) return true;
+            // Inside a cluster moved as one: left where it is in it.
+            if (!hud && in_moved_cluster(p)) {
+                if (fix.tset[0] | fix.tset[1]) {
+                    const float zero[2] = {0.0f, 0.0f};
+                    follow(p, p->translate, fix.tset, fix.tbase, zero, true);
                 }
-                return false;
-            };
-            if (hud || (uwl::at_edge(gx, W, w) && !stays_with_sibling(0, gx, W)))
-                shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
-            if (uwl::at_edge(gy, H, h) && !stays_with_sibling(1, gy, H))
-                shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
+                g_panes.erase(pane);
+                return;
+            }
+            const float moved = (fix.tset[0] | fix.tset[1]) ? (p->translate[0] - fix.tbase[0]) * pm00 : 0.0f;
+            const int side = !hud && kx > 1.0f && std::fabs(gx) < W * 0.5f ? cluster_side(p, moved, W, kx) : 0;
+            if (side != 0) g_clusters[pane] = plat::monotonic_ns();
+            else g_clusters.erase(pane);
+            if (side != 0) shift[0] = float(side) * W * (kx - 1.0f) / pm00;
+            else if (hud || uwl::at_edge(gx, W, w)) shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
+            if (uwl::at_edge(gy, H, h)) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
             static const bool trace_moves = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;  // each moved group, once
-            static std::set<uint64_t> moved;
-            if (trace_moves && (shift[0] != 0.0f || shift[1] != 0.0f) && moved.insert(pane).second) {
+            static std::set<uint64_t> moved_traced;
+            if (trace_moves && (shift[0] != 0.0f || shift[1] != 0.0f) && moved_traced.insert(pane).second) {
                 char n0[25] = {}, n1[25] = {}, n2[25] = {};
                 std::memcpy(n0, p->name, 24);
                 std::memcpy(n1, parent->name, 24);
                 if (parent->parent) std::memcpy(n2, parent->parent->name, 24);
-                log("uwlayout move %llx: %s at %.0f,%.0f size %.0fx%.0f base %02x hud %d | parent %s at %.0f,%.0f size "
-                    "%.0fx%.0f base %02x | grandparent %s at %.0f,%.0f", (unsigned long long)pane, n0, double(gx),
+                log("uwlayout move %llx%s: %s at %.0f,%.0f size %.0fx%.0f base %02x hud %d | parent %s at %.0f,%.0f size "
+                    "%.0fx%.0f base %02x | grandparent %s at %.0f,%.0f", (unsigned long long)pane, g_clusters.count(pane) ? " (cluster)" : "", n0, double(gx),
                     double(gy), double(w), double(h), p->base_position, int(hud), n1,
                     double(parent->global_matrix[0][3]), double(parent->global_matrix[1][3]), double(parent->size[0]),
                     double(parent->size[1]), parent->base_position, n2,
                     parent->parent ? double(parent->parent->global_matrix[0][3]) : 0.0,
                     parent->parent ? double(parent->parent->global_matrix[1][3]) : 0.0);
+                trace_siblings(p);
             }
         }
         // Left in place (#121), all but the HUD panes found by name above: a group under a pane named in NX_UW_KEEP;

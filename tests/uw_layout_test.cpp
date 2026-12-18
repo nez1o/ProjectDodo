@@ -24,9 +24,6 @@ int main() {
     CHECK(at_edge(0.90f * W, W, 80.0f));   // Backspace / Enter
     CHECK(at_edge(-W, W, 200.0f));         // the footer's button hints at -960
     CHECK(!at_edge(0.95f * W, W, 0.7f * W));  // a wide bar
-    CHECK(in_cluster(-0.93f * W, -0.84f * W, W));  // Island Designer's D-pad: the left key stays with the others
-    CHECK(!in_cluster(-W, 0.0f, W));               // a footer button hint, far from the footer's middle: moved
-    CHECK(!in_cluster(-0.95f * W, -0.92f * W, W));  // next to a sibling that is at the edge itself: moved with the rule
     CHECK(at_outer_edge(W, W) && at_outer_edge(-0.98f * W, W) && !at_outer_edge(0.93f * W, W));
 
     // Panels: large, and not a full-width band.
