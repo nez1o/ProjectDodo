@@ -789,6 +789,7 @@ namespace {
 constexpr uint64_t kPictureVtable = 0x474d418, kWindowVtable = 0x474de58, kPartsVtable = 0x474d310;
 constexpr uint64_t kNullVtable = 0x474d1f8, kGameNullVtable = 0x4a85590;  // nn::ui2d::Pane, the game's null pane
 constexpr uint64_t kGamePictureVtable = 0x4a87220;  // the game's own Picture class (P_BlackBG_00, P_Up_00)
+constexpr uint64_t kGameWindowVtable = 0x4a88798;   // the game's own Window class (W_Base_00, W_Frame_00)
 struct PaneFix {
     uint32_t set[2] = {};   // the size (root) or scale (background) written last
     float base[2] = {};     // the game's own
@@ -931,7 +932,8 @@ void cluster_span(const Pane* p, float& lo, float& hi, int& n, bool& panel, floa
                 if (at + half > hi) hi = at + half, ends.hi = c;
                 n++;
             }
-            const bool flat = vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable;
+            const bool flat =
+                vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable || vt == kGameWindowVtable;
             if (flat && std::isfinite(at) && half < 2048.0f) {
                 const float hh = std::fabs(c->size[1] * c->global_matrix[1][1]) * 0.5f, at_y = c->global_matrix[1][3];
                 panel |= uwl::is_panel({at - half, at_y - hh, at + half, at_y + hh}, W, H);
@@ -1031,8 +1033,10 @@ void pane_calculate(CPU& c) {
                 (unsigned long long)(c.x[30] - kModuleBase));
     }
     const bool root = !p->parent;  // a layout's root pane (any class)
-    // Pictures and windows; and a screen mask (a parts pane named L_Mask: what is drawn beside it is cut away).
+    // Pictures and windows (the game's too: Island Designer's house menu is a W_Base_00, 932 wide); and a screen mask
+    // (a parts pane named L_Mask: what is drawn beside it is cut away).
     const bool picture = vptr == kPictureVtable || vptr == kWindowVtable || vptr == kGamePictureVtable ||
+                         vptr == kGameWindowVtable ||
                          (vptr == kPartsVtable && std::memcmp(p->name, "L_Mask", 6) == 0);
     // Placed short of the outer eighth the edge test below looks at, and moved to their side's edge by name: the field
     // HUD's clock (N_Pos_00 in MainScreen's full-screen part L_Clock_00, at 83% of the half width: the pictures that
@@ -1202,7 +1206,8 @@ void pane_calculate(CPU& c) {
                     continue;
                 }
                 const bool mine = std::find(std::begin(ps.above), std::end(ps.above), pane) != std::end(ps.above);
-                if (ps.top == top && now - ps.at <= kPanelAge && !mine && uwl::on_inner_panel(gx, gy, ps.rect, W, H)) {
+                // Any layout's panel: the menus' pointer hand (N_Cursor_00) is a layout of its own over them.
+                if (now - ps.at <= kPanelAge && !mine && uwl::on_inner_panel(gx, gy, ps.rect, W, H)) {
                     why = "on a panel";
                     std::memcpy(panel_name, ps.name, 24);
                 }

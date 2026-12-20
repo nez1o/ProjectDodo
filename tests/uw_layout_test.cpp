@@ -42,12 +42,16 @@ int main() {
     CHECK(!on_inner_panel(960.0f, -500.0f, keyboard, W, H));  // past the panel's right end
     CHECK(!on_inner_panel(870.0f, 200.0f, keyboard, W, H));   // above it
     CHECK(!on_inner_panel(960.0f, -500.0f, footer, W, H));    // on a full-width band: goes with it
-    CHECK(!on_inner_panel(900.0f, 0.0f, to_edge, W, H));      // its panel reaches the edge: anchored there
+    CHECK(on_inner_panel(900.0f, 0.0f, to_edge, W, H));       // its panel reaches the edge, and stays: so does it
+    const Rect house{94.0f, -538.0f, 1026.0f, 462.0f};       // Island Designer's house menu (W_Base_00)
+    CHECK(on_inner_panel(940.0f, 0.0f, house, W, H));         // its scroll bar
+    CHECK(on_inner_panel(856.0f, 60.0f, house, W, H));        // the pointer hand on its right-hand column
+    CHECK(!on_inner_panel(-900.0f, 0.0f, house, W, H));       // the other side
     CHECK(!on_inner_panel(800.0f, 350.0f, icon, W, H));       // a small backing is no panel
     // Left of the middle on a panel that reaches the left edge, but the group is on the right: its right edge counts.
     const Rect left_wide{-960.0f, -300.0f, 880.0f, 300.0f};
     CHECK(on_inner_panel(860.0f, 0.0f, left_wide, W, H));
-    CHECK(!on_inner_panel(-900.0f, 0.0f, left_wide, W, H));
+    CHECK(on_inner_panel(-900.0f, 0.0f, left_wide, W, H));   // on it at its left end too
 
     // NX_UW_KEEP's names.
     const auto names = parse_names("N_KeyBS_00, N_Enter_00;L_Foo  ");

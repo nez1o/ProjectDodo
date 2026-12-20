@@ -36,16 +36,15 @@ inline bool is_panel(const Rect& r, float W, float H) {
     return !full_width;
 }
 
-// A group at (gx, gy) sits on a panel whose side towards the group does not reach that edge of the layout (the game's
-// keyboard: its Backspace and Enter keys at the panel's right end, past 88% of the half width, #121; the inventory and
-// map screens' right-hand items and cursor): moving the group to the window's edge would take it off its panel, so it
-// stays. Panels that reach the edge on the group's side are bands the group may be anchored to.
+// A group at (gx, gy) sits on a panel (the game's keyboard: its Backspace and Enter keys at the panel's right end, past
+// 88% of the half width, #121; the inventory and map screens' right-hand items and cursor; Island Designer's house
+// menu, 94 to 1026, its tabs, scroll bar and right-hand column): the panel stays where it is, and moving the group to
+// the window's edge would take it off the panel, so it stays too. Also when the panel reaches the 16:9 edge: it is not
+// moved with it (full-width bands are no panels, and a background stretched to the edge is not kept as one).
 inline bool on_inner_panel(float gx, float gy, const Rect& panel, float W, float H) {
     if (!is_panel(panel, W, H)) return false;
     const float mx = W * 0.02f, my = H * 0.02f;
-    if (gx < panel.x0 - mx || gx > panel.x1 + mx || gy < panel.y0 - my || gy > panel.y1 + my) return false;
-    const float outer = gx >= 0.0f ? panel.x1 : -panel.x0;  // the panel's edge on the group's side
-    return outer < W * 0.97f;
+    return gx >= panel.x0 - mx && gx <= panel.x1 + mx && gy >= panel.y0 - my && gy <= panel.y1 + my;
 }
 
 // A group placed in the middle of the layout, whose drawn parts span lo..hi (n of them, places without our move of it):
