@@ -1199,6 +1199,18 @@ void pane_calculate(CPU& c) {
                 if (shift[0] == 0.0f && shift[1] == 0.0f) why = "the keyboard is up";
             }
             const uint64_t now = plat::monotonic_ns();
+            // The menus' pointer hand is a layout of its own over them (N_Select_00 > W_Resize_00 > N_Normal_00 >
+            // N_Cursor_00): a group that is it, holds it or is in it stays on any layout's panel. Other groups only
+            // on their own layout's: a menu fading in over Island Designer held its guides at the 16:9 place while
+            // it opened and closed (they jumped in and back out at each change of tool).
+            bool pointer = false;
+            for (const Pane* a = p; a && !pointer; a = a->parent) pointer = std::memcmp(a->name, "N_Cursor", 8) == 0;
+            const nn::util::IntrusiveListNode* kids = &p->children;
+            int looked = 0;
+            for (const auto* node = kids->next; !pointer && node && node != kids && looked < 16;
+                 node = node->next, looked++)
+                pointer = std::memcmp(reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link))->name,
+                                      "N_Cursor", 8) == 0;
             for (auto it2 = g_panels.begin(); !why && it2 != g_panels.end();) {
                 const PanelSeen& ps = it2->second;
                 if (now - ps.at > kPanelAge * 8) {  // long gone (its layout closed): forgotten
@@ -1206,8 +1218,8 @@ void pane_calculate(CPU& c) {
                     continue;
                 }
                 const bool mine = std::find(std::begin(ps.above), std::end(ps.above), pane) != std::end(ps.above);
-                // Any layout's panel: the menus' pointer hand (N_Cursor_00) is a layout of its own over them.
-                if (now - ps.at <= kPanelAge && !mine && uwl::on_inner_panel(gx, gy, ps.rect, W, H)) {
+                if ((pointer || ps.top == top) && now - ps.at <= kPanelAge && !mine &&
+                    uwl::on_inner_panel(gx, gy, ps.rect, W, H)) {
                     why = "on a panel";
                     std::memcpy(panel_name, ps.name, 24);
                 }
