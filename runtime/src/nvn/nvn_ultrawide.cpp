@@ -899,19 +899,25 @@ void subtree_span(const Pane* p, bool y_axis, float& lo, float& hi, int depth, i
 // (keys and icons in a few groups, the left key at 93% and the others short of the edge: moving only the parts at the
 // edge split it) and its right-hand guides (the button bar, "Select Multiple" and the corner icons under one group, from
 // 6% to 94%). Its drawn parts (4 levels, 256 panes), their places this frame without our move of it (`moved`, layout
-// units). Bounding panes (B_) and capture panes (N_Capture*: a region a shadow is taken from) draw nothing and do not
-// count; the pictures of a capture (P_CaptureShadow_00) do. A large picture or window among them is a panel
-// (nvn_uw_layout.h is_panel: a menu, the keyboard), and the group then is no side group. Returns the side (-1 or 1),
-// or 0. Called with g_pane_lock held.
+// units). Only what draws counts: not bounding panes (B_), capture panes (N_Capture*: a region a shadow is taken from),
+// parts (L_) or alignment panes (N_Align*), whose sizes are boxes around what they hold (the button bar's
+// L_ShareGuide_00 is 2060 wide); what they hold does. A large picture or window among them is a panel (nvn_uw_layout.h is_panel: a
+// menu, the keyboard), and the group then is no side group. Side groups are not taken right under a layout's root
+// (`side_ok`): there a group is often the whole screen (the curtain's N_All_00, with only its corner icon shown while
+// the curtain is open). A side found is kept while the group is calculated (2 s): a part hidden for a moment (an
+// animation) does not send the group back and forth. Returns the side (-1 or 1), or 0. Called with g_pane_lock held.
 constexpr uint64_t kBoundingVtable = 0x4a88a70;  // the game's bounding pane (B_Btn_00, B_RU_00)
 constexpr uint64_t kCaptureVtable = 0x4a85b38;   // the game's capture pane (N_CaptureShadow_00, N_CapDown_00)
+constexpr uint64_t kGamePartsVtable = 0x4a8f128;  // the game's parts pane (L_ShareGuide_00, L_Road_00)
+constexpr uint64_t kAlignVtable = 0x4a860d8;      // the game's alignment pane (N_Align_00: a row it lines up)
 void cluster_span(const Pane* p, float& lo, float& hi, int& n, bool& panel, float W, float H, int depth, int& budget) {
     const nn::util::IntrusiveListNode* head = &p->children;
     for (const auto* node = head->next; node && node != head && budget > 0; node = node->next, budget--) {
         const auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
         const uint64_t vt = uint64_t(c->vtable) - kModuleBase;
         const bool shown = (c->flags & 1) != 0;
-        if (shown && vt != kNullVtable && vt != kGameNullVtable && vt != kBoundingVtable && vt != kCaptureVtable) {
+        if (shown && vt != kNullVtable && vt != kGameNullVtable && vt != kBoundingVtable && vt != kCaptureVtable &&
+            vt != kGamePartsVtable && vt != kPartsVtable && vt != kAlignVtable) {
             const float m = std::fabs(c->global_matrix[0][0]), at = c->global_matrix[0][3], half = std::fabs(c->size[0]) * m * 0.5f;
             if (std::isfinite(at) && half < 2048.0f) lo = std::min(lo, at - half), hi = std::max(hi, at + half), n++;
             const bool flat = vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable;
@@ -920,17 +926,30 @@ void cluster_span(const Pane* p, float& lo, float& hi, int& n, bool& panel, floa
                 panel |= uwl::is_panel({at - half, at_y - hh, at + half, at_y + hh}, W, H);
             }
         }
-        if (shown && depth < 4) cluster_span(c, lo, hi, n, panel, W, H, depth + 1, budget);
+        if (shown && depth < 6) cluster_span(c, lo, hi, n, panel, W, H, depth + 1, budget);
     }
 }
-int cluster_side(const Pane* p, float moved, float W, float H, float kx) {
+struct SideSeen {
+    int side = 0;
+    uint64_t at = 0;  // plat::monotonic_ns of the last Calculate that kept it
+};
+std::unordered_map<uint64_t, SideSeen> g_sides;  // under g_pane_lock
+int cluster_side(const Pane* p, uint64_t pane, float moved, float W, float H, float kx, bool side_ok) {
     static const bool side_rule = !(std::getenv("NX_UW_SIDE") && std::getenv("NX_UW_SIDE")[0] == '0');
+    if (kx <= 1.0f) {
+        g_sides.erase(pane);
+        return 0;
+    }
     float lo = 1e9f, hi = -1e9f;
     int n = 0, budget = 256;
     bool panel = false;
     cluster_span(p, lo, hi, n, panel, W, H, 0, budget);
-    if (budget <= 0) return 0;
-    return uwl::side_of_group(lo - moved, hi - moved, n, panel, W, kx, side_rule);
+    int side = budget > 0 ? uwl::side_of_group(lo - moved, hi - moved, n, panel, W, kx, side_rule && side_ok) : 0;
+    const uint64_t now = plat::monotonic_ns();
+    if (const auto it = g_sides.find(pane); side == 0 && it != g_sides.end() && now - it->second.at < 2'000'000'000)
+        side = it->second.side;
+    if (side != 0) g_sides[pane] = {side, now};
+    return side;
 }
 std::unordered_map<uint64_t, uint64_t> g_clusters;  // groups moved as one, and when (plat::monotonic_ns)
 bool in_moved_cluster(const Pane* p) {
@@ -1008,8 +1027,10 @@ void pane_calculate(CPU& c) {
     const bool hud = !root && ((named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
                                (named(p, "N_InOut_00") && has_child(p, "L_MapMini_00")) ||
                                (named(up, "N_Icon_00") && has_child(up, "L_Tips_00") && p->translate[0] > 0.0f));
-    // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge.
-    const bool group = !root && (vptr == kNullVtable || vptr == kGameNullVtable || hud);
+    // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge. Alignment
+    // panes (a row of button hints lined up at its right end: Island Designer's N_Align_00) only as side groups.
+    const bool align = vptr == kAlignVtable;
+    const bool group = !root && (vptr == kNullVtable || vptr == kGameNullVtable || hud || align);
     static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to look at
     if ((!root && !picture && !group) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
     touched = true;
@@ -1106,14 +1127,16 @@ void pane_calculate(CPU& c) {
                 return;
             }
             const float moved = (fix.tset[0] | fix.tset[1]) ? (p->translate[0] - fix.tbase[0]) * pm00 : 0.0f;
-            const int side = !hud && kx > 1.0f && std::fabs(gx) < W * 0.5f ? cluster_side(p, moved, W, H, kx) : 0;
+            const bool side_ok = parent->parent != nullptr;  // not right under the layout's root
+            const int side =
+                !hud && kx > 1.0f && std::fabs(gx) < W * 0.5f ? cluster_side(p, pane, moved, W, H, kx, side_ok) : 0;
             if (side != 0) g_clusters[pane] = plat::monotonic_ns();
             else g_clusters.erase(pane);
             // The width the target adds on that side, times video.ui_edges (100%: at the window's edge).
             const float out = W * (kx - 1.0f) * g_ui_edge.load(std::memory_order_relaxed);
             if (side != 0) shift[0] = float(side) * out / pm00;
-            else if (hud || uwl::at_edge(gx, W, w)) shift[0] = std::copysign(out, gx) / pm00;
-            if (uwl::at_edge(gy, H, h)) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
+            else if (!align && (hud || uwl::at_edge(gx, W, w))) shift[0] = std::copysign(out, gx) / pm00;
+            if (!align && uwl::at_edge(gy, H, h)) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
             static const bool trace_moves = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;  // each moved group, once
             static std::set<uint64_t> moved_traced;
             if (trace_moves && (shift[0] != 0.0f || shift[1] != 0.0f) && moved_traced.insert(pane).second) {

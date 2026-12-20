@@ -158,6 +158,9 @@ void page_nav_item() {
 }
 std::string g_toast;
 double g_toast_until = 0;
+// "Side menus and HUD" (video.ui_edges) held or just changed: until then the card fades, so the game's UI it moves
+// shows through (ImGui::GetTime seconds).
+double g_peek_until = 0.0;
 bool g_slider_held = false;  // a slider under the finger this frame: it takes the drag, the page does not scroll
 
 bool g_restart_note = false;
@@ -481,7 +484,9 @@ bool slider_control(int& v, int lo, int hi, const char* fmt, float width) {
 void slider(const std::string& key, int lo, int hi, int fallback, const char* fmt, float width) {
     g_row_key = key;
     int v = config_get_int(key, fallback);
-    if (slider_control(v, lo, hi, fmt, width)) {
+    const bool changed = slider_control(v, lo, hi, fmt, width);
+    if (key == "video.ui_edges" && (changed || ImGui::IsItemActive())) g_peek_until = ImGui::GetTime() + 1.5;
+    if (changed) {
         config_set(key, std::to_string(v));
         apply_live(key, std::to_string(v));
     }
@@ -2128,21 +2133,23 @@ bool settings_draw(float scale, ImFont* title, float opening) {
     }
     bool portrait = ds.x < ds.y * 1.2f;
     g_slider_held = false;  // set again by a slider still held (slider)
-    // Dim the game, in dodo green.
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, rgb(10, 36, 32, 140));
+    // Dim the game, in dodo green; not while the UI-edges slider is in use (g_peek_until): then the card fades too.
+    const bool peek = ImGui::GetTime() < g_peek_until;
+    if (!peek) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, rgb(10, 36, 32, 140));
     ImVec2 size = portrait ? ImVec2(ds.x * 0.96f, ds.y * 0.94f)
                            : ImVec2(std::min(ds.x * 0.92f, 1180.0f * scale), std::min(ds.y * 0.9f, 680.0f * scale));
     const float remaining = 1.0f - opening;
     const float slide = 18.0f * scale * remaining * remaining * remaining;
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f + slide), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-    {  // the board's soft, flat drop under it
+    if (!peek) {  // the board's soft, flat drop under it
         const ImVec2 at(std::floor(ds.x * 0.5f - size.x * 0.5f), std::floor(ds.y * 0.5f + slide - size.y * 0.5f));
         ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(at.x, at.y + 6 * scale),
                                                       ImVec2(at.x + size.x, at.y + size.y + 6 * scale),
                                                       rgb(6, 24, 21, 70), ImGui::GetStyle().WindowRounding);
     }
     bool open = true;
+    if (peek) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.15f);
     ImGui::Begin("##settings", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
@@ -2493,6 +2500,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         open = false;
     if (g_must_quit) open = true;
     ImGui::End();
+    if (peek) ImGui::PopStyleVar();
     return open;
 }
 
