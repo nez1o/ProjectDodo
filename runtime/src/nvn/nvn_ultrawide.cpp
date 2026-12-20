@@ -897,36 +897,47 @@ void subtree_span(const Pane* p, bool y_axis, float& lo, float& hi, int depth, i
 // main+27d4c0, nn::ui2d::Pane::Calculate(this = x0, DrawInfo&, CalculateContext&, bool), before its first instruction.
 // A group in the middle moved out to one side as one (nvn_uw_layout.h side_of_group): Island Designer's D-pad hints
 // (keys and icons in a few groups, the left key at 93% and the others short of the edge: moving only the parts at the
-// edge split it) and its right-hand guides (the button bar, "Select Multiple" and the corner icons under one group, from
-// 6% to 94%). Its drawn parts (4 levels, 256 panes), their places this frame without our move of it (`moved`, layout
-// units). Only what draws counts: not bounding panes (B_), capture panes (N_Capture*: a region a shadow is taken from),
-// parts (L_) or alignment panes (N_Align*), whose sizes are boxes around what they hold (the button bar's
-// L_ShareGuide_00 is 2060 wide); what they hold does. A large picture or window among them is a panel (nvn_uw_layout.h is_panel: a
-// menu, the keyboard), and the group then is no side group. Side groups are not taken right under a layout's root
-// (`side_ok`): there a group is often the whole screen (the curtain's N_All_00, with only its corner icon shown while
-// the curtain is open). A side found is kept while the group is calculated (2 s): a part hidden for a moment (an
-// animation) does not send the group back and forth. Returns the side (-1 or 1), or 0. Called with g_pane_lock held.
+// edge split it) and its right-hand guides (the button bar, "Select Multiple" and the corner icons under one group,
+// from 6% to 94%). Its drawn parts (6 levels, 256 panes), their places this frame without our move of it (`moved`,
+// layout units). Only what draws counts: not bounding panes (B_), capture panes (N_Capture*: a region a shadow is taken
+// from), parts (L_) or alignment panes (N_Align*), whose sizes are boxes around what they hold (the button bar's
+// L_ShareGuide_00 is 2060 wide); what they hold does. Nor parts drawn fully transparent (global alpha 0: faded out by
+// an animation, still marked visible), nor what they hold. A large picture or window among them is a panel
+// (nvn_uw_layout.h is_panel: a menu, the keyboard), and the group then is no side group. Side groups are not taken
+// right under a layout's root (`side_ok`): there a group is often the whole screen (the curtain's N_All_00, with only
+// its corner icon shown while the curtain is open). A side found is kept while the group is calculated (2 s): a part
+// hidden for a moment (an animation) does not send the group back and forth. Returns the side (-1 or 1), or 0. Called
+// with g_pane_lock held.
 constexpr uint64_t kBoundingVtable = 0x4a88a70;  // the game's bounding pane (B_Btn_00, B_RU_00)
 constexpr uint64_t kCaptureVtable = 0x4a85b38;   // the game's capture pane (N_CaptureShadow_00, N_CapDown_00)
 constexpr uint64_t kGamePartsVtable = 0x4a8f128;  // the game's parts pane (L_ShareGuide_00, L_Road_00)
 constexpr uint64_t kAlignVtable = 0x4a860d8;      // the game's alignment pane (N_Align_00: a row it lines up)
-void cluster_span(const Pane* p, float& lo, float& hi, int& n, bool& panel, float W, float H, int depth, int& budget) {
+struct SpanEnds {
+    const Pane* lo = nullptr;  // the part at each end (NX_UW_LAYOUT_TRACE)
+    const Pane* hi = nullptr;
+};
+void cluster_span(const Pane* p, float& lo, float& hi, int& n, bool& panel, float W, float H, int depth, int& budget,
+                  SpanEnds& ends) {
     const nn::util::IntrusiveListNode* head = &p->children;
     for (const auto* node = head->next; node && node != head && budget > 0; node = node->next, budget--) {
         const auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link));
         const uint64_t vt = uint64_t(c->vtable) - kModuleBase;
-        const bool shown = (c->flags & 1) != 0;
+        const bool shown = (c->flags & 1) != 0 && c->global_alpha != 0;
         if (shown && vt != kNullVtable && vt != kGameNullVtable && vt != kBoundingVtable && vt != kCaptureVtable &&
             vt != kGamePartsVtable && vt != kPartsVtable && vt != kAlignVtable) {
             const float m = std::fabs(c->global_matrix[0][0]), at = c->global_matrix[0][3], half = std::fabs(c->size[0]) * m * 0.5f;
-            if (std::isfinite(at) && half < 2048.0f) lo = std::min(lo, at - half), hi = std::max(hi, at + half), n++;
+            if (std::isfinite(at) && half < 2048.0f) {
+                if (at - half < lo) lo = at - half, ends.lo = c;
+                if (at + half > hi) hi = at + half, ends.hi = c;
+                n++;
+            }
             const bool flat = vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable;
             if (flat && std::isfinite(at) && half < 2048.0f) {
                 const float hh = std::fabs(c->size[1] * c->global_matrix[1][1]) * 0.5f, at_y = c->global_matrix[1][3];
                 panel |= uwl::is_panel({at - half, at_y - hh, at + half, at_y + hh}, W, H);
             }
         }
-        if (shown && depth < 6) cluster_span(c, lo, hi, n, panel, W, H, depth + 1, budget);
+        if (shown && depth < 6) cluster_span(c, lo, hi, n, panel, W, H, depth + 1, budget, ends);
     }
 }
 struct SideSeen {
@@ -943,8 +954,21 @@ int cluster_side(const Pane* p, uint64_t pane, float moved, float W, float H, fl
     float lo = 1e9f, hi = -1e9f;
     int n = 0, budget = 256;
     bool panel = false;
-    cluster_span(p, lo, hi, n, panel, W, H, 0, budget);
+    SpanEnds ends;
+    cluster_span(p, lo, hi, n, panel, W, H, 0, budget, ends);
     int side = budget > 0 ? uwl::side_of_group(lo - moved, hi - moved, n, panel, W, kx, side_rule && side_ok) : 0;
+    // NX_UW_LAYOUT_TRACE: a group reaching an edge that is not a side group, and why (once each).
+    static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
+    static std::set<uint64_t> traced;
+    if (trace && side == 0 && side_ok && n > 0 && std::fabs(hi - moved) >= W * 0.88f && traced.insert(pane).second) {
+        char name[25] = {}, lo_name[25] = {}, hi_name[25] = {};
+        std::memcpy(name, p->name, 24);
+        if (ends.lo) std::memcpy(lo_name, ends.lo->name, 24);
+        if (ends.hi) std::memcpy(hi_name, ends.hi->name, 24);
+        log("uwlayout no side %llx: %s spans %.0f (%s) to %.0f (%s), %d parts%s%s", (unsigned long long)pane, name,
+            double(lo - moved), lo_name, double(hi - moved), hi_name, n, panel ? ", a panel" : "",
+            budget > 0 ? "" : ", too many panes");
+    }
     const uint64_t now = plat::monotonic_ns();
     if (const auto it = g_sides.find(pane); side == 0 && it != g_sides.end() && now - it->second.at < 2'000'000'000)
         side = it->second.side;
