@@ -109,6 +109,8 @@ int main() {
     // Island Designer's right-hand guides: the button bar from 110, the corner icons to 902 (6% to 94%).
     CHECK(side_of_group(110.0f, 902.0f, 9, false, W, kx, true) == 1);
     CHECK(side_of_group(-902.0f, -110.0f, 9, false, W, kx, true) == -1);  // the same on the left
+    CHECK(side_of_group(-40.0f, 923.0f, 7, false, W, kx, true) == 1);   // the button bar with P_Custom_00 shown
+    CHECK(side_of_group(-200.0f, 923.0f, 7, false, W, kx, true) == 0);  // across the middle: not a side group
     CHECK(side_of_group(110.0f, 902.0f, 9, false, W, kx, false) == 0);    // NX_UW_SIDE=0: not moved
     CHECK(side_of_group(110.0f, 902.0f, 9, true, W, kx, true) == 0);      // a panel among them (a menu): not moved
     CHECK(side_of_group(-200.0f, 902.0f, 9, false, W, kx, true) == 0);    // on both halves: not moved
