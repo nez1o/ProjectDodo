@@ -80,6 +80,9 @@ struct PipelineKey {
     // Screen scale (nvn_ultrawide.cpp): the UI squeeze of the vertex stage, gl_Position.x * uw_x when positive,
     // gl_Position.y * -uw_x when negative (0: none, the unpatched module).
     float uw_x = 0;
+    // Past 8 (16 + a, or -(16 + a) for .y), on a target that is not widened: the fragment module's texture sample
+    // coordinates are taken about the middle, times a (patch_sample_coords: part of a widened screen read by 16:9
+    // coordinates). The key's size stays, and with it the .keys files.
     // gl_FragCoord in 16:9 units on a widened target (nvn_spirv_fragcoord.cpp): .x * fc_x when positive, .y * -fc_x
     // when negative (0: none, the unpatched module).
     float fc_x = 0;
@@ -128,6 +131,7 @@ bool patch_motion_fragment(const std::vector<uint32_t>& in, std::vector<uint32_t
 bool patch_mip_bias(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, float bias);  // temporal AA's LOD bias
 bool patch_mip_bias_push(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // the same, the bias pushed per draw
 bool patch_fragcoord_scale(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // nvn_spirv_fragcoord.cpp
+bool patch_sample_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);    // nvn_spirv_fragcoord.cpp
 bool patch_clamp_outputs(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);   // nvn_spirv_clamp.cpp
 bool fs_reads_fragcoord(const ShaderInfo* fs);
 bool patch_instance_block(const std::vector<uint32_t>& in, uint32_t binding, uint32_t step_vec4, std::vector<uint32_t>& out);

@@ -1303,21 +1303,31 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         }
         if (ok && (mx < 0.49f || my < 0.49f)) key.uw_x = ui_x = (*g_uw).ax() < 1.0f ? (*g_uw).ax() : -(*g_uw).ay();
     }
-    // NX_UW_LAYOUT_TRACE: a draw into a target that is not widened, reading a widened screen (what fills a menu's
-    // see-through background, if not a copy): each kind once.
-    if (!(*g_uw).on && uw_on() && t.color_count && t.colors[0]) {
+    // A draw into a target that is not widened, reading a widened screen by the game's 16:9 coordinates: the capture
+    // of a region of the screen (agl's copy shader; behind Island Designer's house menu, 932x1000, and the menus' drop
+    // shadows). Its coordinates read the scene from 1.31 times as far out at 21:9 (magnified, smeared past the edge):
+    // they are taken about the middle (PipelineKey::fc_x past 8). Not into a 16:9 target (a picture of the whole
+    // screen, at a smaller size). NX_UW_CAPTURE=0: as before. NX_UW_LAYOUT_TRACE logs each kind once.
+    if (!(*g_uw).on && uw_on() && fs && t.color_count && t.colors[0]) {
+        static const bool capture_off = std::getenv("NX_UW_CAPTURE") && std::getenv("NX_UW_CAPTURE")[0] == '0';
         static const bool trace_reads = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
         static std::set<std::string> seen_reads;
-        if (trace_reads && seen_reads.size() < 40)
-            for (const ResolvedTexture& r : (*g_textures).resolved)
-                if (GpuImage* si = r.texture ? image_of(r.texture) : nullptr; si && si->uw && si->sx != si->sy) {
-                    GpuImage* ti = image_of(t.colors[0]);
-                    char k[160];
-                    std::snprintf(k, sizeof k, "%ux%u from %ux%u vs %s fs %s", ti ? ti->width : 0, ti ? ti->height : 0,
-                                  si->width, si->height, vs->hash.c_str(), fs ? fs->hash.c_str() : "-");
+        for (const ResolvedTexture& r : (*g_textures).resolved)
+            if (GpuImage* si = r.texture ? image_of(r.texture) : nullptr; si && si->uw && si->sx != si->sy) {
+                GpuImage* ti = image_of(t.colors[0]);
+                const bool sixteen_nine =
+                    ti && ti->height && std::fabs(float(ti->width) / float(ti->height) - 16.0f / 9.0f) < 0.03f;
+                const bool remap = !capture_off && ti && !sixteen_nine;
+                if (remap) key.fc_x = si->sx > si->sy ? 16.0f + si->sy / si->sx : -(16.0f + si->sx / si->sy);
+                if (trace_reads && seen_reads.size() < 40) {
+                    char k[192];
+                    std::snprintf(k, sizeof k, "%ux%u from %ux%u vs %s fs %s%s", ti ? ti->width : 0,
+                                  ti ? ti->height : 0, si->width, si->height, vs->hash.c_str(), fs->hash.c_str(),
+                                  remap ? ", taken about the middle" : "");
                     if (seen_reads.insert(k).second) log("uw: a draw into %s (a widened screen read)", k);
-                    break;
                 }
+                break;
+            }
     }
     // A pass over the whole widened target (not the squeezed UI) sees gl_FragCoord in the game's 16:9 units.
     static const bool fc_off = std::getenv("NX_UW_FRAGCOORD") && std::getenv("NX_UW_FRAGCOORD")[0] == '0';

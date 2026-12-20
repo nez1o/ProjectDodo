@@ -117,3 +117,88 @@ bool patch_fragcoord_scale(const std::vector<uint32_t>& in, std::vector<uint32_t
 }
 
 }  // namespace nx::nvn
+
+namespace nx::nvn {
+
+// A draw into a target that is not widened, reading part of a widened screen by normalized coordinates the game made
+// for its 16:9 one (the capture behind a menu: Island Designer's house menu takes 932x1000 of the screen with agl's
+// copy shader, its region in 1920ths): the coordinates of the fragment module's texture samples are taken about the
+// middle, .x * constant 6 + constant 7 and .y * constant 8 + constant 9 (1, 0 when unset). Projective samples are left.
+bool patch_sample_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
+    if (in.size() < 5) return false;
+    struct Inst {
+        size_t at;
+        uint32_t op, len;
+    };
+    std::vector<Inst> insts;
+    for (size_t i = 5; i < in.size();) {
+        uint32_t len = in[i] >> 16;
+        if (!len || i + len > in.size()) return false;
+        insts.push_back({i, in[i] & 0xffff, len});
+        i += len;
+    }
+    auto typed = [](uint32_t op) {  // instructions whose words 1 and 2 are the result's type and id
+        return op == 12 || op == 43 || op == 44 || op == 55 || op == 61 || (op >= 79 && op <= 83) ||
+               (op >= 109 && op <= 124) || (op >= 126 && op <= 142) || op == 148 || op == 169 || op == 245;
+    };
+    auto sample = [](uint32_t op) {  // OpImageSample*/Gather with the coordinate in word 4, not projective
+        return (op >= 87 && op <= 90) || op == 96 || op == 97 || (op >= 305 && op <= 308);
+    };
+    uint32_t bound = in[3], f32 = 0;
+    std::map<uint32_t, uint32_t> type_of, float_vectors;  // id -> its type; vector type -> component count
+    size_t first_function = in.size(), first_type = in.size();
+    for (const Inst& n : insts) {
+        const uint32_t* w = &in[n.at];
+        if (first_type == in.size() && !header_op(n.op)) first_type = n.at;
+        if (n.op == OpTypeFloat && n.len == 3 && w[2] == 32) f32 = w[1];
+        else if (n.op == OpTypeVector && n.len == 4 && f32 && w[2] == f32 && w[3] >= 2) float_vectors[w[1]] = w[3];
+        else if (n.op == OpFunction && first_function == in.size()) first_function = n.at;
+        if (typed(n.op) && n.len >= 3) type_of[w[2]] = w[1];
+    }
+    if (!f32 || first_function == in.size()) return false;
+    const uint32_t sx = bound++, ox = bound++, sy = bound++, oy = bound++;
+    std::vector<uint32_t> body;
+    int patched = 0;
+    for (const Inst& n : insts) {
+        if (n.at < first_function) continue;
+        const uint32_t* w = &in[n.at];
+        if (sample(n.op) && n.len >= 5) {
+            const auto t = type_of.find(w[4]);
+            if (t != type_of.end() && float_vectors.count(t->second)) {
+                const uint32_t vt = t->second, coord = w[4];
+                uint32_t parts[2];
+                for (uint32_t k = 0; k < 2; k++) {
+                    const uint32_t raw = bound++, scaled = bound++;
+                    parts[k] = bound++;
+                    body.insert(body.end(), {(5u << 16) | 81u, f32, raw, coord, k});  // OpCompositeExtract
+                    body.insert(body.end(), {(5u << 16) | OpFMul, f32, scaled, raw, k ? sy : sx});
+                    body.insert(body.end(), {(5u << 16) | OpFAdd, f32, parts[k], scaled, k ? oy : ox});
+                }
+                const uint32_t c1 = bound++, c2 = bound++;
+                body.insert(body.end(), {(6u << 16) | 82u, vt, c1, parts[0], coord, 0u});  // OpCompositeInsert
+                body.insert(body.end(), {(6u << 16) | 82u, vt, c2, parts[1], c1, 1u});
+                body.insert(body.end(), w, w + n.len);
+                body[body.size() - n.len + 4] = c2;
+                patched++;
+                continue;
+            }
+        }
+        body.insert(body.end(), w, w + n.len);
+    }
+    if (!patched) return false;
+    out.assign(in.begin(), in.begin() + first_type);
+    out.insert(out.end(), {(4u << 16) | OpDecorate, sx, DecorationSpecId, 6});
+    out.insert(out.end(), {(4u << 16) | OpDecorate, ox, DecorationSpecId, 7});
+    out.insert(out.end(), {(4u << 16) | OpDecorate, sy, DecorationSpecId, 8});
+    out.insert(out.end(), {(4u << 16) | OpDecorate, oy, DecorationSpecId, 9});
+    out.insert(out.end(), in.begin() + first_type, in.begin() + first_function);
+    out.insert(out.end(), {(4u << 16) | OpSpecConstant, f32, sx, 0x3f800000u});
+    out.insert(out.end(), {(4u << 16) | OpSpecConstant, f32, ox, 0u});
+    out.insert(out.end(), {(4u << 16) | OpSpecConstant, f32, sy, 0x3f800000u});
+    out.insert(out.end(), {(4u << 16) | OpSpecConstant, f32, oy, 0u});
+    out.insert(out.end(), body.begin(), body.end());
+    out[3] = bound;
+    return true;
+}
+
+}  // namespace nx::nvn

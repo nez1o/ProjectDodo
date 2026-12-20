@@ -219,11 +219,12 @@ void device_compat_module(const ShaderInfo* s, std::vector<uint32_t>& code) {
 }  // namespace
 
 // `alpha_func`, `alpha_ref`: NVN's alpha test in the fragment module (nvn_spirv_alpha.cpp; func 0 none).
-VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, uint32_t unwritten = 0, bool scaled = false,
+// `scaled`: 1 the screen scale (vertex) or gl_FragCoord's (fragment); 2 the sample coordinates (fragment).
+VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, uint32_t unwritten = 0, uint32_t scaled = 0,
                          uint32_t alpha_func = 0, float alpha_ref = 0, uint32_t inst_binding = 0, uint32_t inst_step = 0,
                          bool clamp = false, bool motion = false) {
     std::lock_guard module_lock(g_module_lock);
-    static std::map<std::tuple<const ShaderInfo*, std::string, uint32_t, bool, uint32_t, float, uint64_t, bool, bool>, VkShaderModule> cache;
+    static std::map<std::tuple<const ShaderInfo*, std::string, uint32_t, uint32_t, uint32_t, float, uint64_t, bool, bool>, VkShaderModule> cache;
     // The integer-vertex-input patch (skinned models' bone indices; without it Metal refuses every character's
     // pipeline, DEBUG.md #25/#26). NX_INT_ATTRIBS=0 turns it off.
     static const char* int_env = std::getenv("NX_INT_ATTRIBS");
@@ -236,7 +237,10 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
         bool is_patched = false;
         const uint8_t* int_kinds = k != std::string(16, '\0') ? reinterpret_cast<const uint8_t*>(k.data()) : nullptr;
         std::vector<uint32_t> code = patched_spirv(s, int_kinds, unwritten, &is_patched);
-        if (scaled && s->stage == ShaderStage::Fragment) {  // gl_FragCoord.xy * spec constants 2, 3
+        if (scaled == 2 && s->stage == ShaderStage::Fragment) {  // sample coordinates * constants 6, 8 + 7, 9
+            std::vector<uint32_t> patched;
+            if (patch_sample_coords(code, patched)) code.swap(patched);
+        } else if (scaled && s->stage == ShaderStage::Fragment) {  // gl_FragCoord.xy * spec constants 2, 3
             std::vector<uint32_t> patched;
             if (patch_fragcoord_scale(code, patched)) code.swap(patched);
         } else if (scaled) {  // screen scale: gl_Position.xy * spec constants 0, 1
@@ -541,6 +545,8 @@ struct PipeBuild {
     float uw_values[2] = {1.0f, 1.0f};  // the screen scale's constants 0 and 1 (vertex stage)
     float fc_values[4] = {1.0f, 1.0f, 0.0f, 0.0f};  // gl_FragCoord's scale and offset, constants 2..5 (fragment)
     VkSpecializationInfo fc_spec{};
+    float sc_values[4] = {1.0f, 0.0f, 1.0f, 0.0f};  // the sample coordinates' scale and offset, constants 6..9
+    VkSpecializationInfo sc_spec{};
     uint32_t nstages = 0;
     std::vector<VkVertexInputAttributeDescription> attrs;
     std::vector<VkVertexInputBindingDescription> binds;
@@ -566,7 +572,7 @@ struct PipeBuild {
         uint8_t kinds[16] = {};
         bool has_kinds = false;
         uint32_t unwritten = 0;
-        bool scaled = false;
+        uint32_t scaled = 0;  // module_of's
         uint32_t alpha_func = 0;
         float alpha_ref = 0;
         uint32_t inst_binding = 0, inst_step = 0;
@@ -1440,9 +1446,10 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
         auto& st = stages[nstages++];
         st.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         st.stage = VkShaderStageFlagBits(stage_bit(s->stage));
-        const bool scaled = (s == key.vs && key.uw_x != 0) || (s == key.fs && key.fc_x != 0);
+        const bool samples = s == key.fs && std::fabs(key.fc_x) > 8.0f;  // the sample coordinates, not gl_FragCoord
+        const bool scaled = (s == key.vs && key.uw_x != 0) || (s == key.fs && key.fc_x != 0 && !samples);
         auto& mr = B.modules[nstages - 1];  // made in compile(), off the replay thread when that is asynchronous
-        mr.s = s, mr.unwritten = s == key.fs ? unwritten : 0, mr.scaled = scaled;
+        mr.s = s, mr.unwritten = s == key.fs ? unwritten : 0, mr.scaled = samples ? 2 : scaled ? 1 : 0;
         if (s == key.fs) mr.alpha_func = key.alpha_func, mr.alpha_ref = key.alpha_ref, mr.clamp = key.clamp_colors != 0;
         if (s == key.vs) mr.inst_binding = key.inst_binding, mr.inst_step = key.inst_step;
         if (s == key.vs && int_kinds) std::memcpy(mr.kinds, int_kinds, sizeof mr.kinds), mr.has_kinds = true;
@@ -1461,6 +1468,15 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
             B.fc_values[2] = key.fc_x > 0 ? key.fc_off : 0.0f, B.fc_values[3] = key.fc_x < 0 ? key.fc_off : 0.0f;
             B.fc_spec = {4, entries, 4 * sizeof(float), B.fc_values};
             st.pSpecializationInfo = &B.fc_spec;
+        }
+        if (samples) {  // sample coordinates about the middle: constants 6..9 (nvn_spirv_fragcoord.cpp)
+            static const VkSpecializationMapEntry entries[4] = {
+                {6, 0, sizeof(float)}, {7, 4, sizeof(float)}, {8, 8, sizeof(float)}, {9, 12, sizeof(float)}};
+            const float a = std::fabs(key.fc_x) - 16.0f;
+            float* v = B.sc_values + (key.fc_x > 0 ? 0 : 2);
+            v[0] = a, v[1] = 0.5f - 0.5f * a;
+            B.sc_spec = {4, entries, 4 * sizeof(float), B.sc_values};
+            st.pSpecializationInfo = &B.sc_spec;
         }
     }
 
