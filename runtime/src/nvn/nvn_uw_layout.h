@@ -48,6 +48,26 @@ inline bool on_inner_panel(float gx, float gy, const Rect& panel, float W, float
     return outer < W * 0.97f;
 }
 
+// A group placed in the middle of the layout, whose drawn parts span lo..hi (n of them, places without our move of it):
+// the side (-1, 1) it is moved out to as one, or 0. `kx`: the target's width over the 16:9 layout's.
+// - Side groups (`side_rule`, NX_UW_SIDE, on by default): all its parts on one half, reaching that side's outer eighth,
+//   and no panel among them (`panel`: menus, the keyboard; what sits on one is left to the panel rules). Island
+//   Designer's right-hand guides (N_InOutRight_00: the button bar, "Select Multiple", the corner icons, at 6% to 94%).
+// - Clusters: three or more parts all in one side's outer quarter, one in the outer eighth (its D-pad hints, at 72% to
+//   93%; a part already moved out alone may lie past it, up to the target's edge).
+inline int side_of_group(float lo, float hi, int n, bool panel, float W, float kx, bool side_rule) {
+    if (n < 1 || kx <= 1.0f) return 0;
+    const float reach = W * (kx + 0.05f);  // the target's edge, and a little
+    if (side_rule && !panel) {
+        if (hi <= W * 0.02f && lo >= -reach && lo <= -W * 0.88f) return -1;
+        if (lo >= -W * 0.02f && hi <= reach && hi >= W * 0.88f) return 1;
+    }
+    if (n < 3) return 0;
+    if (hi <= -W * 0.72f && lo >= -reach && lo <= -W * 0.88f) return -1;
+    if (lo >= W * 0.72f && hi <= reach && hi >= W * 0.88f) return 1;
+    return 0;
+}
+
 // NX_UW_KEEP: pane names (comma or space separated) whose groups, and the groups under them, the edge rule never
 // moves. For a pane the trace (NX_UW_LAYOUT_TRACE=1, "uwlayout edge <name>") shows moved that should not be.
 inline std::vector<std::string> parse_names(const char* s) {

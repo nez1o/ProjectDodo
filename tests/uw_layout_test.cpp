@@ -100,6 +100,25 @@ int main() {
     squeezed_span(p, n, 7680, 4.0f, 2.0f, false, false);
     CHECK(p == 4920 && n == 840);
 
+    // Groups in the middle moved out to one side as one (side_of_group), at 21:9 (kx = 1.3125).
+    const float kx = 2520.0f / 1920.0f;
+    // Island Designer's right-hand guides: the button bar from 110, the corner icons to 902 (6% to 94%).
+    CHECK(side_of_group(110.0f, 902.0f, 9, false, W, kx, true) == 1);
+    CHECK(side_of_group(-902.0f, -110.0f, 9, false, W, kx, true) == -1);  // the same on the left
+    CHECK(side_of_group(110.0f, 902.0f, 9, false, W, kx, false) == 0);    // NX_UW_SIDE=0: not moved
+    CHECK(side_of_group(110.0f, 902.0f, 9, true, W, kx, true) == 0);      // a panel among them (a menu): not moved
+    CHECK(side_of_group(-200.0f, 902.0f, 9, false, W, kx, true) == 0);    // on both halves: not moved
+    CHECK(side_of_group(110.0f, 800.0f, 9, false, W, kx, true) == 0);     // short of the outer eighth: not moved
+    CHECK(side_of_group(110.0f, 902.0f, 9, false, W, 1.0f, true) == 0);   // 16:9: nothing moves
+    CHECK(side_of_group(110.0f, 902.0f, 0, false, W, kx, true) == 0);     // nothing drawn
+    // Already moved out alone past the 16:9 edge, up to the target's (1260 at 21:9): still the same side.
+    CHECK(side_of_group(400.0f, 1250.0f, 4, false, W, kx, true) == 1);
+    CHECK(side_of_group(400.0f, 1400.0f, 4, false, W, kx, true) == 0);    // past the target's edge: not ours
+    // The D-pad hints (clusters, 72% to 93%): moved with or without the side rule; with a panel too.
+    CHECK(side_of_group(700.0f, 893.0f, 5, false, W, kx, false) == 1);
+    CHECK(side_of_group(-893.0f, -700.0f, 5, true, W, kx, true) == -1);
+    CHECK(side_of_group(700.0f, 893.0f, 2, false, W, kx, false) == 0);    // fewer than three parts
+
     if (failures) std::fprintf(stderr, "%d failed\n", failures);
     else std::printf("uw_layout: ok\n");
     return failures ? 1 : 0;

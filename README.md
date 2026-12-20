@@ -552,6 +552,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `video.anisotropy` | `game`, `2`, `4`, `8`, `16` | `NX_ANISOTROPY` |
 | `video.shadows` | `on`, `low`, `off` (read live) | `NX_SHADOWS` |
 | `video.aspect` | `16:9`, `auto`, `16:10`, `4:3`, `21:9`, `32:9`, phone ratios, any `W:H` | `NX_ULTRAWIDE` |
+| `video.ui_edges` | `0`..`100` (%, default `100`): how far the UI at the sides moves towards the window's edges on wider pictures (`NX_UW_SIDE=0`: no side groups moved as one) | `NX_UW_EDGE` |
 | `video.gpu` | `auto`, `discrete`, `integrated` | `NX_GPU` |
 | `video.frame_rate` | `30`, `60` | `NX_PRESENT_INTERVAL` |
 | `video.frame_gen` | `off`, `builtin`, `lsfg` | `NX_FRAMEGEN` (`builtin`) |

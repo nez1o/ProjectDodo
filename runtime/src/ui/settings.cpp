@@ -1220,6 +1220,7 @@ void page_video() {
                {"19.5:9", trf("video.aspect.phone", "19.5:9")}},
               w);
     });
+    row("video.ui_edges", "video.ui_edges.desc", [&](float w) { slider("video.ui_edges", 0, 100, 100, "%d%%", w); });
     {   // What the two above give now: the 3D picture's rows and shape.
         const float s = nvn::uw_resolution(), k = nvn::uw_factor();
         const int rows = int(std::lround(s * (config_is_handheld() ? 720.0f : 1080.0f) * std::max(1.0f, 1.0f / k)));
