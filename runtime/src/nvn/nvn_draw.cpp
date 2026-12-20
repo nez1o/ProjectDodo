@@ -1303,6 +1303,22 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         }
         if (ok && (mx < 0.49f || my < 0.49f)) key.uw_x = ui_x = (*g_uw).ax() < 1.0f ? (*g_uw).ax() : -(*g_uw).ay();
     }
+    // NX_UW_LAYOUT_TRACE: a draw into a target that is not widened, reading a widened screen (what fills a menu's
+    // see-through background, if not a copy): each kind once.
+    if (!(*g_uw).on && uw_on() && t.color_count && t.colors[0]) {
+        static const bool trace_reads = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
+        static std::set<std::string> seen_reads;
+        if (trace_reads && seen_reads.size() < 40)
+            for (const ResolvedTexture& r : (*g_textures).resolved)
+                if (GpuImage* si = r.texture ? image_of(r.texture) : nullptr; si && si->uw && si->sx != si->sy) {
+                    GpuImage* ti = image_of(t.colors[0]);
+                    char k[160];
+                    std::snprintf(k, sizeof k, "%ux%u from %ux%u vs %s fs %s", ti ? ti->width : 0, ti ? ti->height : 0,
+                                  si->width, si->height, vs->hash.c_str(), fs ? fs->hash.c_str() : "-");
+                    if (seen_reads.insert(k).second) log("uw: a draw into %s (a widened screen read)", k);
+                    break;
+                }
+    }
     // A pass over the whole widened target (not the squeezed UI) sees gl_FragCoord in the game's 16:9 units.
     static const bool fc_off = std::getenv("NX_UW_FRAGCOORD") && std::getenv("NX_UW_FRAGCOORD")[0] == '0';
     if (aniso && !fc_off && fs_reads_fragcoord(fs)) {

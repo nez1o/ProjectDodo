@@ -212,7 +212,37 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
         uw_span(y, h, std::max(1u, img.height >> level), img.sy);
         w = std::max(w, 1), h = std::max(h, 1);
     };
-    scale(*src, sl, info.src.x, info.src.y, sw, sh);
+    // Part of a widened screen (wider or taller than the game's) into an image that is not: the region behind a menu
+    // (Island Designer's house menu takes 932x1000 of the screen for its see-through background). The picture is
+    // widened about its middle at the game's scale, so the region is taken there, at that scale (the other axis's):
+    // scaled by the widened axis instead, it read the scene from 1.31 times as far out at 21:9, the background
+    // magnified, smeared past the screen's edge. Copies of the whole screen still take all of it.
+    const bool dst_plain = !dst->uw || (dst->sx == 1.0f && dst->sy == 1.0f);
+    if (src->uw && src->sx != src->sy && dst_plain) {
+        const bool wide = src->sx > src->sy;
+        const float f = wide ? src->sy : src->sx;
+        const uint32_t ew = std::max(1u, src->width >> sl), eh = std::max(1u, src->height >> sl);
+        const double gw = double(ew) / src->sx, gh = double(eh) / src->sy;  // the game's size of the screen
+        int32_t& p = wide ? info.src.x : info.src.y;
+        int32_t& n = wide ? sw : sh;
+        const double guest = wide ? gw : gh, extent = wide ? ew : eh;
+        if (!(p <= 0 && n >= guest - 2.0)) {  // not the whole screen across
+            const double x0 = (double(p) - guest * 0.5) * f + extent * 0.5;
+            p = int32_t(std::llround(x0)), n = std::max(1, int32_t(std::llround(double(n) * f)));
+            int32_t& q = wide ? info.src.y : info.src.x;  // the other axis as before
+            int32_t& m = wide ? sh : sw;
+            uw_span(q, m, wide ? eh : ew, f);
+            m = std::max(m, 1);
+            static int logged = 0;
+            if (logged++ < 10)
+                log("uw: copy of part of the screen %llx -> %llx (%dx%d): taken about the middle, at %d,%d",
+                    (unsigned long long)c.a[0], (unsigned long long)c.a[1], sw, sh, info.src.x, info.src.y);
+        } else {
+            scale(*src, sl, info.src.x, info.src.y, sw, sh);
+        }
+    } else {
+        scale(*src, sl, info.src.x, info.src.y, sw, sh);
+    }
     scale(*dst, dl, info.dst.x, info.dst.y, dw, dh);
     // Both rectangles inside their images: scaled, a region at the edge of a resized target came out as one texel
     // past it (uw_span gives width 0 there, made 1 above), and a copy or blit outside an image is undefined: on an
