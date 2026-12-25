@@ -483,8 +483,32 @@ static void sample_input() {
         SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
         SDL_GetWindowSize(g_window, &ww, &wh);
         bool focus = SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS;
+        // Captured for a mod: the pointer hidden and held, its motion read as it is (SDL's relative mode), so none is
+        // lost to moving the pointer back and none comes from it entering the window. Let go with the focus. What it
+        // moves by just after, and a button held since before (the click that came back to the window), are not used.
+        constexpr uint64_t kSettleMs = 50;
+        static bool captured = false, fresh_buttons = false;
+        static uint64_t captured_at = 0;
+        const bool capture = focus && !ui && !nx::ui::ui_wants_mouse() && ww > 0 && wh > 0 && nx::plat::mouse_capture_wanted();
+        if (capture != captured) {
+            // As fast as the pointer is in Windows
+            if (capture) SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1");
+            if (SDL_SetWindowRelativeMouseMode(g_window, capture)) captured = capture;
+            fresh_buttons = false, captured_at = SDL_GetTicks();
+        }
+        float dx = 0, dy = 0;
+        if (captured) {
+            SDL_GetRelativeMouseState(&dx, &dy);
+            if (SDL_GetTicks() - captured_at < kSettleMs) dx = dy = 0;
+            if (!(mb & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK))) fresh_buttons = true;
+        }
+        nx::plat::set_mouse_captured(captured, captured ? dx / float(ww) : 0, captured ? dy / float(wh) : 0,
+                                     fresh_buttons && (mb & SDL_BUTTON_LMASK), fresh_buttons && (mb & SDL_BUTTON_RMASK));
         hide_mouse_for_pad(opt.hide_mouse && focus, pads_held, mx, my, mb);
-        nx::plat::set_mouse_touch(!ui && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh), !ui);
+        const bool taken = ui || captured;  // the game's own touch and hover rest meanwhile
+        nx::plat::set_mouse_touch(!taken && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh), !taken);
+        nx::plat::set_mouse_right(!taken && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_RMASK) && ww > 0 && wh > 0,
+                                  mx / float(ww), my / float(wh));
     }
     std::lock_guard lk(g_pad_lock);
     g_pad = p;

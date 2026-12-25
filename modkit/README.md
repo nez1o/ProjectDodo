@@ -26,6 +26,8 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.run(f, ...)` | Runs a function as the mod's it is of: its errors are logged, its time is that mod's |
 | `game.scope()` | What holds while something runs, see below |
 | `game.settings(list)` | What the player can change while it plays, see below |
+| `game.mouse()` | The mouse: `x, y` on the 1280 x 720 touch screen (not rounded), a count of its moves, whether its left and right buttons are down, and all its wheel ever turned (up positive); nil before it has a point |
+| `game.captureMouse()` | The mouse for the mod alone, asked each frame: the pointer hidden and held, `dx, dy` it moved since the last ask, its left and right buttons; nil while the window does not have it. Windows only so far: elsewhere there is no such function |
 | `game.data` | The mod's own table, kept with the game's save, see below |
 | `overlay.window(title, f)`, `overlay.text(s)`, `overlay.button(label)`, `overlay.checkbox(label, on)`, `overlay.number(label, value, step)`, `overlay.integer(label, value)`, `overlay.input(label, text)`, `overlay.color(label, r, g, b, a)`, `overlay.section(label, f)` | A window, shown as long as it is called each frame; those with a value return what the user made it, and `f` runs while its section is open |
 | `require("@struct")` | Typed memory and functions, see below. A library with a part of its name that starts with `_` (`@acnh/_keyboard`) is only for the others |

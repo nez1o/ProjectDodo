@@ -182,6 +182,13 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 // The picture's place in the window comes from the present step (set_picture_box: x, y, w, h in 0..1), so a click
 // on the bars touches nothing. `hovers`: its moves reach the game too (not while the settings screen is open).
 void set_mouse_touch(bool down, float u, float v, bool hovers);
+// Its right button, down over the picture: only mods read it (game.mouse)
+void set_mouse_right(bool down, float u, float v);
+void mouse_wheel(float notches);  // its wheel turned, up positive: only mods read it
+// The mouse captured for a mod (mod_capture_mouse): whether one asked in the last few frames; and, from the window's
+// thread, whether the window has it, how far it moved since the last call (across the window, 0..1) and its buttons.
+bool mouse_capture_wanted();
+void set_mouse_captured(bool captured, float du, float dv, bool left, bool right);
 // A finger on it (Android), one at a time; it hovers nothing. Touches reach the game in order, also several between two
 // of its samples (finger_queue.h): each its start, the last of its moves each frame, and its end. Not all do: one that
 // ended over half a second before the game could see it does not, all but one that ended in a stall do not, nor do

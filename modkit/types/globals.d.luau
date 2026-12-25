@@ -18,6 +18,13 @@ declare game: {
     run: (f: (...any) -> ...any, ...any) -> ...any,
     scope: () -> Scope,
     settings: (list: { Setting }) -> { [string]: any },
+    -- the mouse on the 1280 x 720 touch screen: x, y, its hovering moves so far, left and right buttons down, all its
+    -- wheel ever turned (up positive); nil before it has a point
+    mouse: () -> (number?, number?, number?, boolean?, boolean?, number?),
+    -- the mouse the mod's own, asked each frame: the pointer hidden and held, nothing of it for the game. How far it moved
+    -- since the last ask (the touch screen's pixels), left and right buttons down; nil while the window does not have
+    -- it. No such function where the host cannot capture it
+    captureMouse: (() -> (number?, number?, boolean?, boolean?))?,
     data: { [any]: any },
     call: (address: Pointer, signature: string, ...any) -> any,
     hook: (address: Pointer, signature: string, f: (original: (...any) -> any, ...any) -> any) -> (),

@@ -40,6 +40,11 @@ void around(nx::CPU& c, uint64_t address, nx::Fn original, int slot) {
 
 void instead(nx::CPU& c, uint64_t, nx::Fn, int) { c.x[0] = 7; }
 
+void mods(nx::CPU& c, uint64_t address, nx::Fn original, int slot) {  // as mods.cpp's
+    nx::call_under_detour(c, address, original);
+    c.x[0] += slot * 10000;
+}
+
 uint64_t run(nx::Fn fn, uint64_t times = 0) {
     static nx::CPU c;
     c.x[0] = 0, c.x[1] = times, g_calls = 0;
@@ -71,5 +76,10 @@ int main() {
 
     CHECK(nx::set_detour(kBase + 0x20, instead, 5));  // a mod loaded again
     CHECK(run(t_00000020, 2) == 7 && run(t_00000010) == 1001);
+
+    CHECK(nx::set_detour(kBase + 0x10, mods, 1));  // a mod's over this program's own: both run, then the function once
+    CHECK(run(t_00000010) == 11001 && g_calls == 1 && g_slot == 3);
+    CHECK(nx::set_detour(kBase + 0x10, mods, 2) && run(t_00000010) == 21001 && g_calls == 1);  // loaded again
+    CHECK(run(t_00000010) == 21001);
     std::puts("ok");
 }

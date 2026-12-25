@@ -883,6 +883,7 @@ void ui_event(const SDL_Event& e) {
         }
         case SDL_EVENT_MOUSE_WHEEL:
             if (g_visible) push({Input::Wheel, 0, false, e.wheel.x, e.wheel.y});
+            else if (!g_hdr_panel && !ui_wants_mouse()) plat::mouse_wheel(e.wheel.y);
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
         case SDL_EVENT_WINDOW_FOCUS_LOST:

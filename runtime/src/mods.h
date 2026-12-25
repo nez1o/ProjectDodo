@@ -32,5 +32,7 @@ using DetourFn = void (*)(CPU&, uint64_t address, Fn original, int slot);
 bool set_detour(uint64_t address, DetourFn fn, int slot);
 // The function itself, from its detour
 void call_past_detour(CPU& c, uint64_t address, Fn fn);
+// What a mod's hook has as its original: this program's own detour that was there before it, else the function itself
+void call_under_detour(CPU& c, uint64_t address, Fn fn);
 
 }  // namespace nx

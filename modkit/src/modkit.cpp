@@ -1130,6 +1130,42 @@ int setting_index(lua_State* L) {
     return 1;
 }
 
+// game.mouse(): x, y (the 1280 x 720 touch screen's), moves, left, right, wheel; nil before the mouse has a point
+int game_mouse(lua_State* L) {
+    mk_state* s = state(L);
+    float x = 0, y = 0;
+    uint64_t moves = 0;
+    int left = 0, right = 0;
+    double wheel = 0;
+    if (!s->host.mouse || !s->host.mouse(s->host.ctx, &x, &y, &moves, &left, &right, &wheel)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, double(moves));
+    lua_pushboolean(L, left);
+    lua_pushboolean(L, right);
+    lua_pushnumber(L, wheel);
+    return 6;
+}
+
+// game.captureMouse(): dx, dy since the last ask, left, right; nil while the window does not have the mouse
+int game_capture_mouse(lua_State* L) {
+    mk_state* s = state(L);
+    float dx = 0, dy = 0;
+    int left = 0, right = 0;
+    if (!s->host.capture_mouse(s->host.ctx, &dx, &dy, &left, &right)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, dx);
+    lua_pushnumber(L, dy);
+    lua_pushboolean(L, left);
+    lua_pushboolean(L, right);
+    return 4;
+}
+
 // game.settings(list): what the player can change, headings (strings) and settings in the order they are shown. Returns
 // a table that always has what is chosen
 int game_settings(lua_State* L) {
@@ -1465,6 +1501,8 @@ lua_State* new_thread(lua_State* L, Load* load, const std::string& file) {
     add("run", game_run);
     add("scope", game_scope);
     add("settings", game_settings);
+    add("mouse", game_mouse);
+    if (s->host.capture_mouse) add("captureMouse", game_capture_mouse);
     push_u64(T, s->host.base);
     lua_setfield(T, -2, "base");
     lua_pushstring(T, s->host.version);
